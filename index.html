@@ -27,7 +27,7 @@
   <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
   <script src="https://unpkg.com/@babel/standalone@7.23.5/babel.min.js"></script>
   <script type="text/babel" data-presets="react">
-const { useState, useEffect } = React;
+const { useState, useEffect, useRef } = React;
 
 
 // (B2B_PASSWORD removed — replaced by individual Supabase Auth accounts in Stage 3)
@@ -325,12 +325,12 @@ const S = {
 
   // HEADER - čistý, profesionálny
   header: { background: "#fff", borderBottom: "1px solid " + C.grayMid, position: "sticky", top: 0, zIndex: 100 },
-  headerInner: { maxWidth: 1280, margin: "0 auto", padding: "0 24px", display: "flex", alignItems: "center", justifyContent: "space-between", height: 64 },
+  headerInner: { maxWidth: 1280, margin: "0 auto", padding: "0 24px", display: "flex", alignItems: "center", justifyContent: "space-between", minHeight: 64, flexWrap: "wrap", gap: 4 },
   logo: { display: "flex", alignItems: "center" },
   logoEmoji: { fontSize: 26 },
   logoText: { fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, color: C.dark, letterSpacing: "-0.2px" },
   logoSub: { fontSize: 10, color: C.gray, display: "block", marginTop: -1, letterSpacing: "0.2px" },
-  nav: { display: "flex", gap: 4, alignItems: "center" },
+  nav: { display: "flex", gap: 4, alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" },
   navBtn: { background: "transparent", border: "none", color: C.gray, padding: "8px 14px", borderRadius: 6, cursor: "pointer", fontSize: 14, fontWeight: 500, transition: "all 0.15s" },
   navBtnActive: { background: C.greenPale, color: C.green, fontWeight: 600 },
   cartBtn: { fontFamily: FONT_DISPLAY, background: C.green, border: "none", color: "#fff", padding: "10px 20px", borderRadius: 6, cursor: "pointer", fontSize: 14, fontWeight: 500, display: "flex", alignItems: "center", gap: 8, transition: "all 0.15s" },
@@ -426,6 +426,898 @@ const S = {
   emptyCart: { textAlign: "center", padding: "80px 20px", color: "#9A978F" },
 };
 
+// =====================================================================
+// OBIM ODMENY - vernostný program (zákaznícka stránka, widget, admin)
+// Dáta a pravidlá bežia v Supabase (odmeny_setup.sql). Ak migrácia nie je
+// spustená, program sa jednoducho nezobrazí a e-shop funguje ako doteraz.
+// =====================================================================
+const LOY_CATS = ["Kredit OBIM", "Pre kuchyňu", "Pre tím", "Pre organizáciu", "OBIM Exclusive"];
+const LOY_ICONS = { "Kredit OBIM": "💳", "Pre kuchyňu": "🍳", "Pre tím": "☕", "Pre organizáciu": "🏢", "OBIM Exclusive": "✨" };
+const LOY_REWARD_FIELDS = "id,name,description,category,reward_type,required_points,image_url,status,featured,sort_order";
+const LOY_REDEMPTION_LABEL = { pending: "Čaká na potvrdenie", approved: "Schválené", fulfilled: "Odmena vybavená", rejected: "Zamietnuté", cancelled: "Zrušené" };
+const LOY_TX_LABEL = { earn: "Objednávka", reversal: "Storno objednávky", adjustment: "Manuálna úprava", reserve: "Odmena", release: "Vrátenie bodov", redeem: "Odmena", bonus: "Bonus" };
+const LOY_TX_STATUS = { earn: "Pripísané", reversal: "Stornované", adjustment: "Pripísané", reserve: "Rezervované", release: "Vrátené", redeem: "Schválené", bonus: "Pripísané" };
+const fmtPts = (n) => Number(n || 0).toLocaleString("sk-SK");
+const loyErr = (e) => (e && e.message) ? e.message : "Niečo sa pokazilo. Skúste to znova.";
+const loyDate = (d) => new Date(d).toLocaleDateString("sk-SK");
+
+const loyCard = { background: "#fff", border: "1px solid " + C.grayMid, borderRadius: 10, padding: 20 };
+const loyBtn = { background: C.green, color: "#fff", border: "none", borderRadius: 6, padding: "10px 16px", fontSize: 14, fontWeight: 600, cursor: "pointer", fontFamily: FONT_DISPLAY };
+const loyBtnGhost = { background: "#fff", color: C.green, border: "1.5px solid " + C.green, borderRadius: 6, padding: "9px 15px", fontSize: 14, fontWeight: 600, cursor: "pointer", fontFamily: FONT_DISPLAY };
+const loyBtnOff = { opacity: 0.5, cursor: "not-allowed" };
+
+// ---- načítanie stavu programu pre prihláseného zákazníka ----
+function useLoyalty(userId) {
+  const [summary, setSummary] = useState(null);   // null = ešte nenačítané
+  const [rewards, setRewards] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const load = async () => {
+    if (!userId) { setSummary(null); setRewards([]); setError(""); return; }
+    setLoading(true); setError("");
+    const { data: s, error: sErr } = await supabaseClient.rpc("loyalty_get_summary");
+    if (sErr || !s || !s.enabled) {
+      if (sErr) console.error("OBIM Odmeny - súhrn:", sErr);
+      setSummary({ enabled: false }); setRewards([]); setLoading(false);
+      return;
+    }
+    const { data: r, error: rErr } = await supabaseClient.from("loyalty_rewards").select(LOY_REWARD_FIELDS).order("sort_order", { ascending: true });
+    if (rErr) { console.error("OBIM Odmeny - katalóg:", rErr); setError("Katalóg odmien sa nepodarilo načítať."); }
+    setSummary(s); setRewards(r || []); setLoading(false);
+  };
+  useEffect(() => { load(); }, [userId]);
+  return { summary, rewards, loading, error, reload: load };
+}
+
+// cieľ: vybraný zákazníkom, inak automaticky najbližšia ešte nedosiahnutá aktívna odmena
+function loyaltyGoal(summary, rewards) {
+  const avail = summary.points_balance || 0;
+  const active = rewards.filter(r => r.status === "active");
+  const selected = summary.selected_reward_id ? rewards.find(r => r.id === summary.selected_reward_id) : null;
+  if (selected && selected.status === "active") return { reward: selected, manual: true, unavailable: false, allUnlocked: false };
+  const unavailable = !!summary.selected_reward_id;
+  const next = active.filter(r => r.required_points > avail).sort((a, b) => a.required_points - b.required_points)[0] || null;
+  return { reward: next, manual: false, unavailable, allUnlocked: !next && active.length > 0 };
+}
+
+// ---- gauge (cca 270°, OBIM green) ----
+function LoyaltyProgressGauge({ value, target, size = 220 }) {
+  const pct = target > 0 ? Math.min(Math.max(value / target, 0), 1) : 0;   // nikdy viac ako 100 %
+  const stroke = Math.max(8, Math.round(size * 0.075));
+  const r = (size - stroke) / 2 - 4;
+  const cx = size / 2, cy = size / 2;
+  const START = 135, SWEEP = 270;
+  const pt = (deg) => { const a = (deg * Math.PI) / 180; return [cx + r * Math.cos(a), cy + r * Math.sin(a)]; };
+  const arc = (from, to) => {
+    const [x1, y1] = pt(from), [x2, y2] = pt(to);
+    return `M ${x1} ${y1} A ${r} ${r} 0 ${(to - from) > 180 ? 1 : 0} 1 ${x2} ${y2}`;
+  };
+  const [mx, my] = pt(START + SWEEP);
+  const [dx, dy] = pt(START + SWEEP * pct);
+  const h = Math.round(size * 0.9);
+  const label = target > 0
+    ? `Priebeh k odmene: ${fmtPts(value)} z ${fmtPts(target)} bodov, ${Math.round(pct * 100)} percent`
+    : `Dostupné body: ${fmtPts(value)}`;
+  return (
+    <svg width={size} height={h} viewBox={`0 0 ${size} ${h}`} role="img" aria-label={label} style={{ display: "block", maxWidth: "100%" }}>
+      <path d={arc(START, START + SWEEP)} fill="none" stroke={C.grayMid} strokeWidth={stroke} strokeLinecap="round" />
+      {pct > 0.001 && <path d={arc(START, START + SWEEP * pct)} fill="none" stroke={C.green} strokeWidth={stroke} strokeLinecap="round" />}
+      {pct > 0.001 && pct < 0.999 && <circle cx={dx} cy={dy} r={stroke * 0.32} fill="#fff" />}
+      {target > 0 && <circle cx={mx} cy={my} r={stroke * 0.62} fill="#fff" stroke={pct >= 1 ? C.green : C.gray} strokeWidth={2} />}
+      <text x={cx} y={cy + size * 0.03} textAnchor="middle" fontFamily={FONT_MONO} fontWeight="600" fontSize={size * 0.17} fill={C.dark}>{fmtPts(value)}</text>
+      <text x={cx} y={cy + size * 0.14} textAnchor="middle" fontFamily={FONT_DISPLAY} fontSize={size * 0.065} fill={C.gray}>
+        {target > 0 ? `z ${fmtPts(target)} bodov` : "bodov"}
+      </text>
+    </svg>
+  );
+}
+
+function RewardImage({ reward, height = 140, radius = 8 }) {
+  const [bad, setBad] = useState(false);
+  const icon = reward.reward_type === "experience" ? "🎉" : (LOY_ICONS[reward.category] || "🎁");
+  if (reward.image_url && !bad) {
+    return <img src={reward.image_url} alt={reward.name} loading="lazy" onError={() => setBad(true)} style={{ width: "100%", height, objectFit: "cover", borderRadius: radius, display: "block" }} />;
+  }
+  return (
+    <div role="img" aria-label={reward.name} style={{ width: "100%", height, borderRadius: radius, background: `linear-gradient(135deg, ${C.greenPale}, ${C.greenMid})`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: Math.round(height * 0.38) }}>
+      {icon}
+    </div>
+  );
+}
+
+// ---- dialóg: ESC zatvára, focus trap, role=dialog ----
+function LoyaltyModal({ title, onClose, children, width = 560 }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const prev = document.activeElement;
+    if (ref.current) ref.current.focus();
+    const onKey = (e) => {
+      if (e.key === "Escape") { onClose(); return; }
+      if (e.key === "Tab" && ref.current) {
+        const f = ref.current.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled])');
+        if (f.length === 0) return;
+        const first = f[0], last = f[f.length - 1];
+        if (e.shiftKey && (document.activeElement === first || document.activeElement === ref.current)) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("keydown", onKey); if (prev && prev.focus) prev.focus(); };
+  }, []);
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", zIndex: 300, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }} onClick={onClose}>
+      <div ref={ref} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} onClick={e => e.stopPropagation()}
+        style={{ background: "#fff", borderRadius: 12, padding: 24, maxWidth: width, width: "100%", maxHeight: "88vh", overflowY: "auto", outline: "none", boxSizing: "border-box" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, gap: 12 }}>
+          <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 600, fontSize: 19, color: C.dark }}>{title}</div>
+          <button onClick={onClose} aria-label="Zavrieť" style={{ background: "none", border: "none", fontSize: 20, cursor: "pointer", color: C.gray }}>✕</button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+// ---- karta odmeny ----
+function RewardCard({ reward, available, isGoal, busy, onRedeem, onSetGoal, onChangeGoal }) {
+  const missing = Math.max(reward.required_points - available, 0);
+  const unlocked = missing === 0;
+  const temp = reward.status === "temporarily_unavailable";
+  const pct = Math.min(available / reward.required_points, 1);
+  let badge = null;
+  if (isGoal) badge = <span style={{ ...S.badge, ...S.badgeOrange }}>🎯 Váš cieľ</span>;
+  else if (temp) badge = <span style={{ ...S.badge, ...S.badgeGray }}>Dočasne nedostupná</span>;
+  else if (unlocked) badge = <span style={{ ...S.badge, ...S.badgeGreen }}>✓ Dostupná</span>;
+  else badge = <span style={{ ...S.badge, ...S.badgeGray }}>🔒 {fmtPts(reward.required_points)} bodov</span>;
+  return (
+    <div style={{ ...loyCard, padding: 0, overflow: "hidden", display: "flex", flexDirection: "column", opacity: temp ? 0.75 : 1 }}>
+      <RewardImage reward={reward} height={140} radius={0} />
+      <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 8, flex: 1 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <span style={{ fontSize: 12, color: C.gray }}>{LOY_ICONS[reward.category] || "🎁"} {reward.category}</span>
+          {badge}
+        </div>
+        <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 600, fontSize: 16, color: C.dark }}>{reward.name}</div>
+        {reward.description && <div style={{ fontSize: 13, color: C.gray, lineHeight: 1.45 }}>{reward.description}</div>}
+        <div style={{ fontFamily: FONT_MONO, fontWeight: 600, fontSize: 15, color: C.dark, marginTop: "auto" }}>{fmtPts(reward.required_points)} bodov</div>
+        {!unlocked && !temp && (
+          <div>
+            <div style={{ height: 6, background: C.grayMid, borderRadius: 3, overflow: "hidden" }} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct * 100)} aria-label={`Priebeh k odmene ${reward.name}`}>
+              <div style={{ width: `${pct * 100}%`, height: "100%", background: C.green }} />
+            </div>
+            <div style={{ fontSize: 12, color: C.gray, marginTop: 4 }}>{pct >= 0.8 ? `Chýba vám už len ${fmtPts(missing)} bodov.` : `Chýba ${fmtPts(missing)} bodov.`}</div>
+          </div>
+        )}
+        {unlocked && !temp && <div style={{ fontSize: 12, color: C.green }}>Túto odmenu už máte dostupnú. Môžete ju vybrať alebo pokračovať v zbieraní.</div>}
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
+          {temp ? (
+            <button disabled style={{ ...loyBtnGhost, ...loyBtnOff }}>Dočasne nedostupná</button>
+          ) : (
+            <>
+              {unlocked && <button style={{ ...loyBtn, ...(busy ? loyBtnOff : {}) }} disabled={busy} onClick={() => onRedeem(reward)}>Vybrať odmenu</button>}
+              {isGoal && <button style={loyBtnGhost} onClick={onChangeGoal}>Zmeniť cieľ</button>}
+              {!unlocked && !isGoal && <button style={{ ...loyBtnGhost, ...(busy ? loyBtnOff : {}) }} disabled={busy} onClick={() => onSetGoal(reward.id)}>Šetriť na túto odmenu</button>}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---- widget na hlavnej stránke ----
+function LoyaltyWidget({ loyalty, onOpen }) {
+  const { summary, rewards } = loyalty;
+  if (!summary || !summary.enabled) return null;
+  const goal = loyaltyGoal(summary, rewards);
+  const avail = summary.points_balance || 0;
+  const target = goal.reward ? goal.reward.required_points : 0;
+  const missing = goal.reward ? Math.max(target - avail, 0) : 0;
+  return (
+    <div style={{ maxWidth: 1280, margin: "16px auto 0", padding: "0 24px", boxSizing: "border-box" }}>
+      <div style={{ ...loyCard, display: "flex", gap: 20, alignItems: "center", flexWrap: "wrap" }}>
+        <LoyaltyProgressGauge value={avail} target={target} size={120} />
+        <div style={{ flex: 1, minWidth: 220 }}>
+          <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: "0.6px", color: C.green }}>OBIM ODMENY</div>
+          <div style={{ fontFamily: FONT_MONO, fontWeight: 600, fontSize: 22, color: C.dark }}>{fmtPts(avail)} bodov</div>
+          {summary.pending_points > 0 && <div style={{ fontSize: 12, color: C.gray }}>+ {fmtPts(summary.pending_points)} čakajúcich (pripíšu sa po vybavení objednávky)</div>}
+          {goal.reward ? (
+            <div style={{ fontSize: 13, color: C.dark, marginTop: 6 }}>
+              🎯 Môj cieľ: <strong>{goal.reward.name}</strong>{" "}
+              <span style={{ color: C.gray }}>{missing > 0 ? `· do cieľa vám chýba ${fmtPts(missing)} bodov` : "· máte dostatok bodov"}</span>
+            </div>
+          ) : goal.allUnlocked ? (
+            <div style={{ fontSize: 13, color: C.gray, marginTop: 6 }}>Máte dostupné všetky aktuálne odmeny.</div>
+          ) : (
+            <div style={{ fontSize: 13, color: C.gray, marginTop: 6 }}>Objednávate. Zbierate body. Vy rozhodujete, ako ich využijete.</div>
+          )}
+        </div>
+        <button style={loyBtn} onClick={onOpen}>Pozrieť odmeny</button>
+      </div>
+    </div>
+  );
+}
+
+// ---- zákaznícka stránka OBIM Odmeny ----
+function LoyaltyPage({ loyalty, userId, onShop, showToast }) {
+  const { summary, rewards, error: loadError } = loyalty;
+  const [txs, setTxs] = useState([]);
+  const [reds, setReds] = useState([]);
+  const [txLimit, setTxLimit] = useState(25);
+  const [filterCat, setFilterCat] = useState("Všetky");
+  const [sortBy, setSortBy] = useState("nearest");
+  const [showGoalModal, setShowGoalModal] = useState(false);
+  const [goalSaving, setGoalSaving] = useState(null);
+  const [goalError, setGoalError] = useState("");
+  const [redeemReward, setRedeemReward] = useState(null);
+  const [redeemChecked, setRedeemChecked] = useState(false);
+  const [redeeming, setRedeeming] = useState(false);
+  const [redeemError, setRedeemError] = useState("");
+  const [milestone, setMilestone] = useState([]);
+  const catalogRef = useRef(null);
+
+  const loadActivity = async () => {
+    const [t, d] = await Promise.all([
+      supabaseClient.from("loyalty_transactions").select("id,type,points,status,description,order_id,created_at").eq("user_id", userId).order("created_at", { ascending: false }).limit(txLimit),
+      supabaseClient.from("loyalty_redemptions").select("id,reward_name,reward_category,points_cost,status,requested_at").eq("user_id", userId).order("requested_at", { ascending: false }).limit(20),
+    ]);
+    if (t.error) console.error("História bodov:", t.error); else setTxs(t.data || []);
+    if (d.error) console.error("História uplatnení:", d.error); else setReds(d.data || []);
+  };
+  useEffect(() => { loadActivity(); }, [txLimit, userId]);
+
+  // jednorazové oznámenie o odomknutí novej odmeny (pamätá sa v prehliadači)
+  useEffect(() => {
+    if (!summary || !summary.enabled) return;
+    const unlocked = rewards.filter(r => r.status === "active" && r.required_points <= (summary.points_balance || 0));
+    const key = "obim_loy_seen_" + userId;
+    let seen = null;
+    try { const raw = localStorage.getItem(key); seen = raw ? JSON.parse(raw) : null; } catch (e) { seen = null; }
+    const ids = unlocked.map(r => r.id);
+    if (!Array.isArray(seen)) { try { localStorage.setItem(key, JSON.stringify(ids)); } catch (e) {} return; }
+    const fresh = unlocked.filter(r => !seen.includes(r.id));
+    if (fresh.length > 0) {
+      setMilestone(fresh);
+      try { localStorage.setItem(key, JSON.stringify(Array.from(new Set([...seen, ...ids])))); } catch (e) {}
+    }
+  }, [summary, rewards]);
+
+  if (!summary) return <div style={{ textAlign: "center", padding: "60px 0", color: C.gray }}>Načítavam odmeny...</div>;
+  if (!summary.enabled) return <div style={{ textAlign: "center", padding: "60px 20px", color: C.gray }}>Program OBIM Odmeny zatiaľ nie je pre váš účet zapnutý.</div>;
+
+  const avail = summary.points_balance || 0;
+  const visible = rewards.filter(r => r.status === "active" || r.status === "temporarily_unavailable");
+  const activeRewards = visible.filter(r => r.status === "active");
+  const goal = loyaltyGoal(summary, rewards);
+  const target = goal.reward ? goal.reward.required_points : 0;
+  const missing = goal.reward ? Math.max(target - avail, 0) : 0;
+  const goalPct = goal.reward ? Math.min(avail / target, 1) : 0;
+  const noPointsYet = avail === 0 && (summary.pending_points || 0) === 0 && (summary.lifetime_points_earned || 0) === 0 && (summary.points_reserved || 0) === 0;
+
+  const refreshAll = async () => { await loyalty.reload(); await loadActivity(); };
+
+  const saveGoal = async (rewardId) => {
+    if (goalSaving) return;                        // zabráni dvojitému kliku
+    setGoalSaving(rewardId || "clear"); setGoalError("");
+    const { error } = await supabaseClient.rpc("loyalty_set_goal", { p_reward_id: rewardId });
+    if (error) {                                    // cieľ sa lokálne nemení, dialóg ostáva otvorený
+      setGoalSaving(null);
+      setGoalError(loyErr(error));
+      if (!showGoalModal) showToast("⚠️ " + loyErr(error));
+      return;
+    }
+    await loyalty.reload();
+    setGoalSaving(null);
+    setShowGoalModal(false);
+    showToast(rewardId ? "🎯 Cieľ bol zmenený." : "Cieľ bol zrušený.");
+  };
+
+  const openRedeem = (reward) => { setRedeemReward(reward); setRedeemChecked(false); setRedeemError(""); };
+  const confirmRedeem = async () => {
+    if (redeeming || !redeemChecked || !redeemReward) return;
+    setRedeeming(true); setRedeemError("");
+    const { error } = await supabaseClient.rpc("loyalty_request_redemption", { p_reward_id: redeemReward.id, p_confirmed: true });
+    setRedeeming(false);
+    if (error) { setRedeemError(loyErr(error)); return; }
+    setRedeemReward(null);
+    showToast("✅ Žiadosť o odmenu bola odoslaná. Čaká na potvrdenie.");
+    await refreshAll();
+  };
+  const cancelRedemption = async (id) => {
+    const { error } = await supabaseClient.rpc("loyalty_cancel_my_redemption", { p_id: id });
+    if (error) { showToast("⚠️ " + loyErr(error)); return; }
+    showToast("Uplatnenie bolo zrušené, body sa vrátili.");
+    await refreshAll();
+  };
+
+  const missingOf = (r) => Math.max(r.required_points - avail, 0);
+  let catalog = visible.filter(r => filterCat === "Všetky" ? true : filterCat === "Dostupné pre mňa" ? (r.status === "active" && r.required_points <= avail) : r.category === filterCat);
+  catalog = [...catalog].sort((a, b) => {
+    if (sortBy === "least") return a.required_points - b.required_points;
+    if (sortBy === "most") return b.required_points - a.required_points;
+    if (sortBy === "featured") return (Number(b.featured) - Number(a.featured)) || (a.sort_order - b.sort_order);
+    return (missingOf(a) - missingOf(b)) || (a.required_points - b.required_points);   // najbližšie k dosiahnutiu
+  });
+  const featured = activeRewards.filter(r => r.featured);
+
+  const cardProps = (r) => ({
+    reward: r, available: avail, isGoal: goal.manual && goal.reward && goal.reward.id === r.id, busy: !!goalSaving,
+    onRedeem: openRedeem, onSetGoal: saveGoal, onChangeGoal: () => { setGoalError(""); setShowGoalModal(true); },
+  });
+  const chip = (active) => ({ padding: "7px 14px", borderRadius: 20, border: "1.5px solid " + (active ? C.green : C.grayMid), background: active ? C.green : "#fff", color: active ? "#fff" : C.dark, fontSize: 13, fontWeight: 600, cursor: "pointer" });
+
+  return (
+    <div style={{ maxWidth: 1100, margin: "0 auto", padding: "24px 16px 60px", boxSizing: "border-box" }}>
+      {/* HERO */}
+      <div style={{ background: `linear-gradient(135deg, ${C.green}, ${C.greenLight})`, color: "#fff", borderRadius: 14, padding: "28px 24px", marginBottom: 20 }}>
+        <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 26 }}>OBIM Odmeny</div>
+        <div style={{ opacity: 0.9, marginTop: 4, fontSize: 15 }}>Objednávate. Zbierate body. Vy rozhodujete, ako ich využijete.</div>
+        <div style={{ display: "flex", gap: 32, flexWrap: "wrap", marginTop: 20, alignItems: "flex-end" }}>
+          <div>
+            <div style={{ fontSize: 12, opacity: 0.8 }}>Dostupné body</div>
+            <div style={{ fontFamily: FONT_MONO, fontWeight: 600, fontSize: 38, lineHeight: 1.1 }}>{fmtPts(avail)}</div>
+          </div>
+          <div>
+            <div style={{ fontSize: 12, opacity: 0.8 }}>Čakajúce body</div>
+            <div style={{ fontFamily: FONT_MONO, fontWeight: 600, fontSize: 20 }}>{fmtPts(summary.pending_points)}</div>
+            <div style={{ fontSize: 11, opacity: 0.8 }}>pripíšu sa po vybavení objednávky</div>
+          </div>
+          {(summary.points_reserved > 0) && (
+            <div>
+              <div style={{ fontSize: 12, opacity: 0.8 }}>Rezervované</div>
+              <div style={{ fontFamily: FONT_MONO, fontWeight: 600, fontSize: 20 }}>{fmtPts(summary.points_reserved)}</div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {loadError && <div style={{ ...loyCard, color: C.red, background: C.redLight, marginBottom: 16 }}>{loadError}</div>}
+
+      {noPointsYet && (
+        <div style={{ ...loyCard, textAlign: "center", marginBottom: 20 }}>
+          <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 600, fontSize: 18 }}>Začnite zbierať OBIM body.</div>
+          <div style={{ color: C.gray, margin: "6px 0 14px" }}>Za každý 1 € oprávneného nákupu bez DPH získate 1 bod.</div>
+          <button style={loyBtn} onClick={onShop}>Objednať</button>
+        </div>
+      )}
+
+      {/* GAUGE + MÔJ CIEĽ */}
+      <div style={{ ...loyCard, display: "flex", gap: 28, flexWrap: "wrap", alignItems: "center", marginBottom: 24 }}>
+        <div style={{ flex: "0 0 auto", margin: "0 auto" }}><LoyaltyProgressGauge value={avail} target={target} size={240} /></div>
+        <div style={{ flex: 1, minWidth: 260 }}>
+          <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: "0.6px", color: C.green, marginBottom: 8 }}>MÔJ CIEĽ</div>
+          {goal.reward ? (
+            <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
+              <div style={{ width: 150, flex: "0 0 150px" }}><RewardImage reward={goal.reward} height={110} /></div>
+              <div style={{ flex: 1, minWidth: 180 }}>
+                {goal.unavailable && <div style={{ color: C.red, fontSize: 13, marginBottom: 6 }}>Predchádzajúca odmena už nie je dostupná. Zobrazujeme najbližšiu ďalšiu.</div>}
+                <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 600, fontSize: 18 }}>{goal.reward.name}</div>
+                <div style={{ fontFamily: FONT_MONO, fontSize: 14, color: C.gray, margin: "2px 0 8px" }}>{fmtPts(Math.min(avail, target))} / {fmtPts(target)} bodov · {Math.round(goalPct * 100)} %</div>
+                <div style={{ fontSize: 14, color: C.dark }}>
+                  {missing > 0 ? `Do vašej vybranej odmeny vám chýba ${fmtPts(missing)} bodov.` : "Máte dostatok bodov. Odmenu môžete vybrať teraz alebo pokračovať v zbieraní."}
+                </div>
+              </div>
+            </div>
+          ) : goal.unavailable ? (
+            <div style={{ color: C.red }}>Táto odmena už nie je dostupná. Vyberte si nový cieľ.</div>
+          ) : goal.allUnlocked ? (
+            <div style={{ color: C.dark }}>Máte dostupné všetky aktuálne odmeny.</div>
+          ) : (
+            <div style={{ color: C.gray }}>Katalóg odmien pripravujeme.</div>
+          )}
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 14 }}>
+            {activeRewards.length > 0 && <button style={loyBtnGhost} onClick={() => { setGoalError(""); setShowGoalModal(true); }}>Zmeniť cieľ</button>}
+            {goal.reward && missing === 0 && <button style={loyBtn} onClick={() => openRedeem(goal.reward)}>Vybrať odmenu</button>}
+            <button style={loyBtnGhost} onClick={() => catalogRef.current && catalogRef.current.scrollIntoView({ behavior: "smooth" })}>Pozrieť katalóg</button>
+          </div>
+        </div>
+      </div>
+
+      {/* ODPORÚČANÉ */}
+      {featured.length > 0 && (
+        <div style={{ marginBottom: 28 }}>
+          <div style={S.sectionTitle}>Odporúčané odmeny</div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(250px, 1fr))", gap: 16 }}>
+            {featured.slice(0, 4).map(r => <RewardCard key={r.id} {...cardProps(r)} />)}
+          </div>
+        </div>
+      )}
+
+      {/* KATALÓG */}
+      <div ref={catalogRef} style={{ scrollMarginTop: 80 }}>
+        <div style={S.sectionTitle}>Katalóg odmien</div>
+        {visible.length === 0 ? (
+          <div style={{ ...loyCard, textAlign: "center", color: C.gray }}>Katalóg odmien pripravujeme.</div>
+        ) : (
+          <>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 16 }}>
+              {["Všetky", ...LOY_CATS, "Dostupné pre mňa"].map(c => (
+                <button key={c} style={chip(filterCat === c)} aria-pressed={filterCat === c} onClick={() => setFilterCat(c)}>{c}</button>
+              ))}
+              <label style={{ marginLeft: "auto", fontSize: 13, color: C.gray, display: "flex", alignItems: "center", gap: 6 }}>
+                Zoradiť:
+                <select value={sortBy} onChange={e => setSortBy(e.target.value)} style={{ padding: "6px 8px", borderRadius: 6, border: "1.5px solid " + C.grayMid, fontSize: 13 }}>
+                  <option value="nearest">Najbližšie k dosiahnutiu</option>
+                  <option value="least">Najmenej bodov</option>
+                  <option value="most">Najviac bodov</option>
+                  <option value="featured">Odporúčané</option>
+                </select>
+              </label>
+            </div>
+            {catalog.length === 0 ? (
+              <div style={{ ...loyCard, textAlign: "center", color: C.gray }}>V tejto kategórii zatiaľ nie je žiadna odmena.</div>
+            ) : (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(250px, 1fr))", gap: 16 }}>
+                {catalog.map(r => <RewardCard key={r.id} {...cardProps(r)} />)}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* MOJE UPLATNENIA */}
+      {reds.length > 0 && (
+        <div style={{ marginTop: 32 }}>
+          <div style={S.sectionTitle}>Moje uplatnenia</div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            {reds.map(d => (
+              <div key={d.id} style={{ ...loyCard, padding: 14, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <div>
+                  <div style={{ fontWeight: 600 }}>{d.reward_name}</div>
+                  <div style={{ fontSize: 12, color: C.gray }}>{loyDate(d.requested_at)} · {fmtPts(d.points_cost)} bodov</div>
+                </div>
+                <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                  <span style={{ ...S.badge, ...(d.status === "pending" ? S.badgeOrange : (d.status === "approved" || d.status === "fulfilled") ? S.badgeGreen : S.badgeGray) }}>{LOY_REDEMPTION_LABEL[d.status] || d.status}</span>
+                  {d.status === "pending" && <button style={{ ...loyBtnGhost, padding: "5px 10px", fontSize: 12 }} onClick={() => cancelRedemption(d.id)}>Zrušiť</button>}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* HISTÓRIA BODOV */}
+      <div style={{ marginTop: 32 }}>
+        <div style={S.sectionTitle}>História bodov</div>
+        {txs.length === 0 ? (
+          <div style={{ ...loyCard, color: C.gray, textAlign: "center" }}>Zatiaľ žiadna aktivita.</div>
+        ) : (
+          <div style={{ ...loyCard, padding: 0, overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse" }}>
+              <thead><tr>{["Dátum", "Aktivita", "Referencia", "Stav", "Body"].map(h => <th key={h} style={S.th}>{h}</th>)}</tr></thead>
+              <tbody>
+                {txs.map(t => (
+                  <tr key={t.id}>
+                    <td style={S.td}>{loyDate(t.created_at)}</td>
+                    <td style={S.td}>{LOY_TX_LABEL[t.type] || t.type}</td>
+                    <td style={{ ...S.td, whiteSpace: "normal" }}>{t.order_id ? "#" + String(t.order_id).slice(0, 8) : (t.description || "—")}</td>
+                    <td style={S.td}>{LOY_TX_STATUS[t.type] || t.status}</td>
+                    <td style={{ ...S.td, fontFamily: FONT_MONO, fontWeight: 600, color: t.points > 0 ? C.green : t.points < 0 ? C.red : C.gray }}>
+                      {t.points > 0 ? "+" + fmtPts(t.points) : t.points < 0 ? "−" + fmtPts(Math.abs(t.points)) : "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {txs.length >= txLimit && <div style={{ textAlign: "center", marginTop: 12 }}><button style={loyBtnGhost} onClick={() => setTxLimit(l => l + 25)}>Načítať ďalšie</button></div>}
+      </div>
+
+      {/* DIALÓG: ZMENIŤ CIEĽ */}
+      {showGoalModal && (
+        <LoyaltyModal title="Vyberte nový cieľ" onClose={() => { if (!goalSaving) setShowGoalModal(false); }} width={620}>
+          <div style={{ color: C.gray, fontSize: 14, marginBottom: 12 }}>Na ktorú odmenu chcete šetriť?</div>
+          {goalError && <div role="alert" style={{ background: C.redLight, color: C.red, padding: "10px 12px", borderRadius: 6, fontSize: 13, marginBottom: 12 }}>{goalError} Cieľ ostáva nezmenený. Skúste to prosím znova.</div>}
+          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            {[...activeRewards].sort((a, b) => a.required_points - b.required_points).map(r => {
+              const m = Math.max(r.required_points - avail, 0);
+              const p = Math.min(avail / r.required_points, 1);
+              const isCur = goal.manual && goal.reward && goal.reward.id === r.id;
+              return (
+                <div key={r.id} style={{ display: "flex", gap: 12, alignItems: "center", border: "1px solid " + (isCur ? C.green : C.grayMid), borderRadius: 8, padding: 10, flexWrap: "wrap" }}>
+                  <div style={{ width: 72, flex: "0 0 72px" }}><RewardImage reward={r} height={56} radius={6} /></div>
+                  <div style={{ flex: 1, minWidth: 160 }}>
+                    <div style={{ fontWeight: 600, fontSize: 14 }}>{r.name}</div>
+                    <div style={{ fontSize: 12, color: C.gray }}>{r.category} · {fmtPts(r.required_points)} bodov · {m > 0 ? `chýba ${fmtPts(m)}` : "dostupná"}</div>
+                    <div style={{ height: 4, background: C.grayMid, borderRadius: 2, marginTop: 6 }}><div style={{ width: `${p * 100}%`, height: "100%", background: C.green, borderRadius: 2 }} /></div>
+                  </div>
+                  <button style={{ ...(isCur ? loyBtnGhost : loyBtn), padding: "8px 12px", fontSize: 13, ...(goalSaving ? loyBtnOff : {}) }} disabled={!!goalSaving || isCur} onClick={() => saveGoal(r.id)}>
+                    {goalSaving === r.id ? "Ukladám..." : isCur ? "Aktuálny cieľ" : "Nastaviť ako cieľ"}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+          {goal.manual && (
+            <div style={{ marginTop: 14, textAlign: "right" }}>
+              <button style={{ background: "none", border: "none", color: C.gray, textDecoration: "underline", cursor: "pointer", fontSize: 13 }} disabled={!!goalSaving} onClick={() => saveGoal(null)}>Zrušiť vybraný cieľ (použije sa automatický)</button>
+            </div>
+          )}
+        </LoyaltyModal>
+      )}
+
+      {/* DIALÓG: POTVRDENIE UPLATNENIA */}
+      {redeemReward && (
+        <LoyaltyModal title="Potvrdenie uplatnenia" onClose={() => { if (!redeeming) setRedeemReward(null); }}>
+          <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 600, fontSize: 17, marginBottom: 12 }}>{redeemReward.name}</div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: "6px 16px", fontSize: 14, marginBottom: 14 }}>
+            <span>Aktuálny stav:</span><strong style={{ fontFamily: FONT_MONO }}>{fmtPts(avail)} bodov</strong>
+            <span>Cena odmeny:</span><strong style={{ fontFamily: FONT_MONO }}>{fmtPts(redeemReward.required_points)} bodov</strong>
+            <span>Po uplatnení:</span><strong style={{ fontFamily: FONT_MONO }}>{fmtPts(avail - redeemReward.required_points)} bodov</strong>
+          </div>
+          <label style={{ display: "flex", gap: 10, alignItems: "flex-start", fontSize: 13, color: C.dark, marginBottom: 14, cursor: "pointer" }}>
+            <input type="checkbox" checked={redeemChecked} onChange={e => setRedeemChecked(e.target.checked)} style={{ marginTop: 3 }} />
+            <span>Potvrdzujem, že odmenu uplatňujem v mene organizácie a v súlade s jej internými pravidlami.</span>
+          </label>
+          {redeemError && <div role="alert" style={{ background: C.redLight, color: C.red, padding: "10px 12px", borderRadius: 6, fontSize: 13, marginBottom: 12 }}>{redeemError}</div>}
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            <button style={{ ...loyBtn, ...((!redeemChecked || redeeming) ? loyBtnOff : {}) }} disabled={!redeemChecked || redeeming} onClick={confirmRedeem}>{redeeming ? "Odosielam..." : "Potvrdiť uplatnenie"}</button>
+            <button style={loyBtnGhost} disabled={redeeming} onClick={() => setRedeemReward(null)}>Späť</button>
+          </div>
+        </LoyaltyModal>
+      )}
+
+      {/* DIALÓG: ODOMKNUTÁ NOVÁ ODMENA */}
+      {milestone.length > 0 && (
+        <LoyaltyModal title="Odomkli ste novú odmenu" onClose={() => setMilestone([])} width={460}>
+          <div style={{ textAlign: "center" }}>
+            <div style={{ fontSize: 44 }}>🎉</div>
+            <div style={{ fontWeight: 600, margin: "6px 0" }}>{milestone.map(r => r.name).join(", ")}</div>
+            <div style={{ color: C.gray, fontSize: 14, marginBottom: 16 }}>Máte dostatok bodov na ďalšiu odmenu.</div>
+            <div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" }}>
+              <button style={loyBtn} onClick={() => { const r = milestone[0]; setMilestone([]); openRedeem(r); }}>Pozrieť odmenu</button>
+              <button style={loyBtnGhost} onClick={() => setMilestone([])}>Pokračovať v zbieraní</button>
+            </div>
+          </div>
+        </LoyaltyModal>
+      )}
+    </div>
+  );
+}
+
+// ---- admin: Vernostný program ----
+const LOY_TYPE_LABEL = { credit: "Kredit", product: "Produkt", obim_exclusive: "OBIM Exclusive", experience: "Zážitok", custom: "Na mieru" };
+const LOY_STATUS_LABEL = { draft: "Koncept", active: "Aktívna", temporarily_unavailable: "Dočasne nedostupná", inactive: "Neaktívna" };
+const LOY_FULFILL_LABEL = { direct_payment: "Priama platba", voucher: "Poukaz", reimbursement: "Preplatenie", individual_agreement: "Individuálna dohoda" };
+const EMPTY_REWARD_FORM = { name: "", description: "", category: "Pre tím", reward_type: "product", required_points: "", image_url: "", status: "draft", featured: false, sort_order: "0", internal_cost: "", estimated_market_value: "", max_contribution: "", fulfillment_method: "", admin_note: "" };
+
+function loyEconomics(pts, internalCost, bpp) {
+  const points = Number(pts) || 0;
+  const credit = points * bpp;
+  const cost = (internalCost === "" || internalCost == null) ? null : Number(internalCost);
+  if (cost == null || isNaN(cost) || points <= 0) return { credit, cost: null, pct: null, reserve: null, badge: null };
+  const ratio = credit > 0 ? cost / credit : 0;
+  const badge = ratio <= 0.65 ? "EXCELLENT VALUE" : ratio <= 0.8 ? "GOOD VALUE" : ratio <= 1 ? "ACCEPTABLE" : "OVER BUDGET";
+  return { credit, cost, pct: (cost / points) * 100, reserve: credit - cost, badge };
+}
+
+function LoyaltyAdmin() {
+  const [sub, setSub] = useState("overview");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [stats, setStats] = useState(null);
+  const [settings, setSettings] = useState(null);
+  const [rewards, setRewards] = useState([]);
+  const [costs, setCosts] = useState({});
+  const [reds, setReds] = useState([]);
+  const [accounts, setAccounts] = useState([]);
+  const [form, setForm] = useState(null);           // { id|null, ...polia }
+  const [formError, setFormError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [notes, setNotes] = useState({});
+  const [adjust, setAdjust] = useState({});
+  const [msg, setMsg] = useState("");
+  const [history, setHistory] = useState({});       // user_id -> riadky ledgera
+  const [busy, setBusy] = useState(false);
+
+  const loadAll = async () => {
+    setLoading(true); setError("");
+    const [st, se, rw, co, rd, ac] = await Promise.all([
+      supabaseClient.rpc("loyalty_admin_stats"),
+      supabaseClient.from("loyalty_settings").select("*").eq("id", 1).maybeSingle(),
+      supabaseClient.from("loyalty_rewards").select("*").order("sort_order", { ascending: true }),
+      supabaseClient.from("loyalty_reward_costs").select("*"),
+      supabaseClient.rpc("loyalty_admin_redemptions"),
+      supabaseClient.rpc("loyalty_admin_accounts"),
+    ]);
+    const firstErr = [st, se, rw, co, rd, ac].find(x => x.error);
+    if (firstErr) { console.error("Vernostný program - admin:", firstErr.error); setError("Údaje programu sa nepodarilo načítať: " + loyErr(firstErr.error) + " (Bol v Supabase spustený odmeny_setup.sql?)"); }
+    setStats(st.data || null); setSettings(se.data || null); setRewards(rw.data || []);
+    const cm = {}; (co.data || []).forEach(c => { cm[c.reward_id] = c; }); setCosts(cm);
+    setReds(rd.data || []); setAccounts(ac.data || []);
+    setLoading(false);
+  };
+  useEffect(() => { loadAll(); }, []);
+
+  const flash = (m) => { setMsg(m); setTimeout(() => setMsg(""), 3000); };
+  const run = async (fn, okMsg) => {
+    if (busy) return;
+    setBusy(true); setError("");
+    const { error: e } = await fn();
+    setBusy(false);
+    if (e) { setError(loyErr(e)); return false; }
+    if (okMsg) flash(okMsg);
+    await loadAll();
+    return true;
+  };
+
+  const bpp = settings ? Number(settings.reward_budget_per_point) : 0.03;
+
+  const openForm = (r) => {
+    setFormError("");
+    if (!r) { setForm({ id: null, ...EMPTY_REWARD_FORM }); return; }
+    const c = costs[r.id] || {};
+    setForm({
+      id: r.id, name: r.name || "", description: r.description || "", category: r.category, reward_type: r.reward_type,
+      required_points: String(r.required_points), image_url: r.image_url || "", status: r.status, featured: !!r.featured, sort_order: String(r.sort_order ?? 0),
+      internal_cost: c.internal_cost == null ? "" : String(c.internal_cost), estimated_market_value: c.estimated_market_value == null ? "" : String(c.estimated_market_value),
+      max_contribution: c.max_contribution == null ? "" : String(c.max_contribution), fulfillment_method: c.fulfillment_method || "", admin_note: c.admin_note || "",
+    });
+  };
+  const setF = (k, v) => setForm(f => ({ ...f, [k]: v }));
+  const numOrNull = (v) => (v === "" || v == null) ? null : Number(String(v).replace(",", "."));
+
+  const saveReward = async () => {
+    if (saving) return;
+    const pts = parseInt(form.required_points, 10);
+    if (!form.name.trim()) { setFormError("Zadajte názov odmeny."); return; }
+    if (!(pts > 0)) { setFormError("Počet bodov musí byť väčší ako 0."); return; }
+    for (const k of ["internal_cost", "estimated_market_value", "max_contribution"]) {
+      const n = numOrNull(form[k]);
+      if (n != null && (isNaN(n) || n < 0)) { setFormError("Náklady a hodnoty musia byť čísla ≥ 0."); return; }
+    }
+    setSaving(true); setFormError("");
+    const payload = {
+      name: form.name.trim(), description: form.description.trim() || null, category: form.category, reward_type: form.reward_type,
+      required_points: pts, image_url: form.image_url.trim() || null, status: form.status, featured: !!form.featured,
+      sort_order: parseInt(form.sort_order, 10) || 0, updated_at: new Date().toISOString(),
+    };
+    let id = form.id;
+    if (id) {
+      const { error: e } = await supabaseClient.from("loyalty_rewards").update(payload).eq("id", id);
+      if (e) { setSaving(false); setFormError(loyErr(e)); return; }
+    } else {
+      const { data, error: e } = await supabaseClient.from("loyalty_rewards").insert(payload).select("id").single();
+      if (e) { setSaving(false); setFormError(loyErr(e)); return; }
+      id = data.id;
+    }
+    const { error: cErr } = await supabaseClient.from("loyalty_reward_costs").upsert({
+      reward_id: id, internal_cost: numOrNull(form.internal_cost), estimated_market_value: numOrNull(form.estimated_market_value),
+      max_contribution: numOrNull(form.max_contribution), fulfillment_method: form.fulfillment_method || null, admin_note: form.admin_note.trim() || null,
+    });
+    setSaving(false);
+    if (cErr) { setFormError("Odmena sa uložila, ale interné náklady nie: " + loyErr(cErr)); await loadAll(); return; }
+    setForm(null); flash("Odmena bola uložená."); await loadAll();
+  };
+
+  const setStatus = (r, status) => run(() => supabaseClient.from("loyalty_rewards").update({ status, updated_at: new Date().toISOString() }).eq("id", r.id), "Stav odmeny bol zmenený.");
+  const toggleSetting = (key) => run(() => supabaseClient.from("loyalty_settings").update({ [key]: !settings[key], updated_at: new Date().toISOString() }).eq("id", 1), "Nastavenie bolo uložené.");
+  const redemptionAction = (id, action) => run(() => supabaseClient.rpc("loyalty_admin_redemption_action", { p_id: id, p_action: action, p_note: (notes[id] || "").trim() || null }), "Uplatnenie bolo aktualizované.");
+  const setEnabled = (uid, enabled) => run(() => supabaseClient.rpc("loyalty_admin_set_enabled", { p_user: uid, p_enabled: enabled }), enabled ? "Program bol zapnutý." : "Program bol vypnutý.");
+  const doAdjust = async (uid) => {
+    const a = adjust[uid] || {};
+    const pts = parseInt(a.points, 10);
+    if (!pts) { setError("Zadajte nenulový počet bodov (kladný alebo záporný)."); return; }
+    if (!(a.reason || "").trim()) { setError("Dôvod úpravy je povinný."); return; }
+    const ok = await run(() => supabaseClient.rpc("loyalty_admin_adjust", { p_user: uid, p_points: pts, p_reason: a.reason.trim() }), "Body boli upravené.");
+    if (ok) { setAdjust(x => ({ ...x, [uid]: { points: "", reason: "" } })); if (history[uid]) loadHistory(uid); }
+  };
+  const loadHistory = async (uid) => {
+    if (history[uid] && !history[uid].reload) { setHistory(h => { const n = { ...h }; delete n[uid]; return n; }); return; }
+    const { data, error: e } = await supabaseClient.from("loyalty_transactions").select("id,type,points,description,order_id,created_at").eq("user_id", uid).order("created_at", { ascending: false }).limit(30);
+    if (e) { setError(loyErr(e)); return; }
+    setHistory(h => ({ ...h, [uid]: data || [] }));
+  };
+
+  const badgeStyle = (b) => b === "EXCELLENT VALUE" || b === "GOOD VALUE" ? S.badgeGreen : b === "ACCEPTABLE" ? S.badgeOrange : { background: C.redLight, color: C.red };
+  const statBox = (label, value) => (
+    <div style={{ ...loyCard, padding: 16, minWidth: 150, flex: "1 1 150px" }}>
+      <div style={{ fontSize: 12, color: C.gray }}>{label}</div>
+      <div style={{ fontFamily: FONT_MONO, fontWeight: 600, fontSize: 22, color: C.dark }}>{fmtPts(value)}</div>
+    </div>
+  );
+  const inp = { ...S.input, padding: "8px 10px", fontSize: 13 };
+  const subBtn = (k, label) => <button key={k} style={{ ...S.actionBtn, padding: "8px 14px", background: sub === k ? C.green : C.greenPale, color: sub === k ? "#fff" : C.green }} onClick={() => setSub(k)}>{label}</button>;
+  const formEco = form ? loyEconomics(form.required_points, form.internal_cost, bpp) : null;
+
+  return (
+    <div style={S.adminSection}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
+        <div style={{ fontWeight: 700, fontSize: 17 }}>🎁 Vernostný program – OBIM Odmeny</div>
+        <button style={{ ...S.actionBtn, background: C.greenPale, color: C.green }} onClick={loadAll}>🔄 Obnoviť</button>
+      </div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
+        {subBtn("overview", "Prehľad")}{subBtn("rewards", `Odmeny (${rewards.length})`)}{subBtn("redemptions", `Uplatnenia${stats && stats.pending_redemptions ? ` (${stats.pending_redemptions} čaká)` : ""}`)}{subBtn("customers", "Zákazníci")}
+      </div>
+      {error && <div role="alert" style={{ background: C.redLight, color: C.red, padding: "10px 12px", borderRadius: 6, fontSize: 13, marginBottom: 12 }}>{error}</div>}
+      {msg && <div role="status" style={{ background: C.greenPale, color: C.green, padding: "10px 12px", borderRadius: 6, fontSize: 13, marginBottom: 12 }}>{msg}</div>}
+      {loading && <div style={{ color: C.gray, padding: "10px 0" }}>Načítavam...</div>}
+
+      {sub === "overview" && stats && (
+        <>
+          <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 20 }}>
+            {statBox("Pripísané body (spolu)", stats.issued_points)}{statBox("Dostupné body", stats.available_points)}{statBox("Rezervované body", stats.reserved_points)}
+            {statBox("Uplatnené (minuté) body", stats.redeemed_points)}{statBox("Čakajúce uplatnenia", stats.pending_redemptions)}{statBox("Zapojení zákazníci", stats.organizations_enrolled)}
+          </div>
+          {settings && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10, maxWidth: 520 }}>
+              {[["program_enabled", "Program je zapnutý"], ["automatic_accrual_enabled", "Automatické pripisovanie bodov po vybavení objednávky"]].map(([k, label]) => (
+                <label key={k} style={{ display: "flex", gap: 10, alignItems: "center", fontSize: 14 }}>
+                  <input type="checkbox" checked={!!settings[k]} disabled={busy} onChange={() => toggleSetting(k)} /> {label}
+                </label>
+              ))}
+              <div style={{ fontSize: 12, color: C.gray }}>
+                Základ: {settings.points_per_euro} bod za 1 € bez DPH · interný reward budget {(bpp * 100).toFixed(0)} % obratu (1 bod = {bpp} € interne, zákazníkovi sa nezobrazuje).
+                Body sa pripíšu, keď objednávke dáte stav „Vybavená“ (zrušenie body stornuje).
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {sub === "rewards" && (
+        <>
+          <div style={{ marginBottom: 12 }}><button style={loyBtn} onClick={() => openForm(null)}>+ Nová odmena</button></div>
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse" }}>
+              <thead><tr>{["Odmena", "Kategória", "Body", "Ekv. kredit", "Interný náklad", "Náklad % z obratu", "Rezerva", "Hodnotenie", "Stav", ""].map(h => <th key={h} style={S.th}>{h}</th>)}</tr></thead>
+              <tbody>
+                {rewards.map(r => {
+                  const c = costs[r.id] || {};
+                  const eco = loyEconomics(r.required_points, c.internal_cost, bpp);
+                  const over = eco.cost != null && eco.cost > eco.credit;
+                  return (
+                    <tr key={r.id}>
+                      <td style={{ ...S.td, whiteSpace: "normal", minWidth: 180 }}><strong>{r.name}</strong>{r.featured && " ⭐"}<div style={{ fontSize: 11, color: C.gray }}>{LOY_TYPE_LABEL[r.reward_type]}{c.max_contribution != null ? ` · max. príspevok ${c.max_contribution} €` : ""}</div></td>
+                      <td style={S.td}>{r.category}</td>
+                      <td style={{ ...S.td, fontFamily: FONT_MONO }}>{fmtPts(r.required_points)}</td>
+                      <td style={{ ...S.td, fontFamily: FONT_MONO }}>{eco.credit.toFixed(2)} €</td>
+                      <td style={{ ...S.td, fontFamily: FONT_MONO }}>{eco.cost == null ? "—" : eco.cost.toFixed(2) + " €"}{over && <span title="Odmena presahuje interný reward budget." style={{ color: C.red }}> ⚠️</span>}</td>
+                      <td style={{ ...S.td, fontFamily: FONT_MONO }}>{eco.pct == null ? "—" : eco.pct.toFixed(2) + " %"}</td>
+                      <td style={{ ...S.td, fontFamily: FONT_MONO }}>{eco.reserve == null ? "—" : eco.reserve.toFixed(2) + " €"}</td>
+                      <td style={S.td}>{eco.badge ? <span style={{ ...S.badge, ...badgeStyle(eco.badge) }}>{eco.badge}</span> : "—"}</td>
+                      <td style={S.td}>
+                        <select value={r.status} disabled={busy} onChange={e => setStatus(r, e.target.value)} style={{ padding: "4px 6px", fontSize: 12, borderRadius: 4, border: "1px solid " + C.grayMid }}>
+                          {Object.entries(LOY_STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                        </select>
+                      </td>
+                      <td style={S.td}><button style={{ ...S.actionBtn, background: C.greenPale, color: C.green }} onClick={() => openForm(r)}>Upraviť</button></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div style={{ fontSize: 12, color: C.gray, marginTop: 10 }}>Odporúčaná obstarávacia cena vecných odmien je približne 60–80 % hodnoty ekvivalentného kreditu. Je to odporúčanie, nie pevný limit. Interné údaje zákazník nikdy nevidí.</div>
+        </>
+      )}
+
+      {sub === "redemptions" && (
+        reds.length === 0 ? <div style={{ color: C.gray, padding: "16px 0" }}>Zatiaľ žiadne uplatnenia.</div> : (
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse" }}>
+              <thead><tr>{["Zákazník", "Odmena", "Body", "Dátum", "Stav", "Interné (náklad / max. príspevok / vybavenie)", "Poznámka a akcie"].map(h => <th key={h} style={S.th}>{h}</th>)}</tr></thead>
+              <tbody>
+                {reds.map(d => (
+                  <tr key={d.id}>
+                    <td style={S.td}><strong>{d.company_name || "—"}</strong></td>
+                    <td style={{ ...S.td, whiteSpace: "normal" }}>{d.reward_name}<div style={{ fontSize: 11, color: C.gray }}>{d.reward_category}</div></td>
+                    <td style={{ ...S.td, fontFamily: FONT_MONO }}>{fmtPts(d.points_cost)}</td>
+                    <td style={S.td}>{loyDate(d.requested_at)}</td>
+                    <td style={S.td}><span style={{ ...S.badge, ...(d.status === "pending" ? S.badgeOrange : (d.status === "approved" || d.status === "fulfilled") ? S.badgeGreen : S.badgeGray) }}>{LOY_REDEMPTION_LABEL[d.status]}</span></td>
+                    <td style={{ ...S.td, whiteSpace: "normal", fontSize: 12 }}>
+                      {d.internal_cost == null ? "—" : d.internal_cost + " €"} / {d.max_contribution == null ? "—" : d.max_contribution + " €"} / {d.fulfillment_method ? LOY_FULFILL_LABEL[d.fulfillment_method] : "—"}
+                    </td>
+                    <td style={{ ...S.td, whiteSpace: "normal", minWidth: 240 }}>
+                      <input style={{ ...inp, marginBottom: 6 }} placeholder={d.admin_note ? d.admin_note : "Interná poznámka (voliteľné)"} value={notes[d.id] || ""} onChange={e => setNotes(n => ({ ...n, [d.id]: e.target.value }))} />
+                      {d.status === "pending" && <>
+                        <button style={{ ...S.actionBtn, background: C.greenPale, color: C.green }} disabled={busy} onClick={() => redemptionAction(d.id, "approve")}>Schváliť</button>
+                        <button style={{ ...S.actionBtn, background: C.redLight, color: C.red }} disabled={busy} onClick={() => redemptionAction(d.id, "reject")}>Zamietnuť</button>
+                        <button style={{ ...S.actionBtn, background: "#F0EFEA", color: C.gray }} disabled={busy} onClick={() => redemptionAction(d.id, "cancel")}>Zrušiť</button>
+                      </>}
+                      {d.status === "approved" && <>
+                        <button style={{ ...S.actionBtn, background: C.greenPale, color: C.green }} disabled={busy} onClick={() => redemptionAction(d.id, "fulfill")}>Označiť ako vybavené</button>
+                        <button style={{ ...S.actionBtn, background: "#F0EFEA", color: C.gray }} disabled={busy} onClick={() => redemptionAction(d.id, "cancel")}>Zrušiť (vrátiť body)</button>
+                      </>}
+                      {(d.status === "fulfilled" || d.status === "rejected" || d.status === "cancelled") && <button style={{ ...S.actionBtn, background: "#F0EFEA", color: C.gray }} disabled={busy || !(notes[d.id] || "").trim()} onClick={() => run(() => supabaseClient.from("loyalty_redemption_admin").upsert({ redemption_id: d.id, admin_note: notes[d.id].trim() }), "Poznámka bola uložená.")}>Uložiť poznámku</button>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      )}
+
+      {sub === "customers" && (
+        accounts.length === 0 ? <div style={{ color: C.gray, padding: "16px 0" }}>Žiadni B2B zákazníci.</div> : (
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse" }}>
+              <thead><tr>{["Zákazník", "Program", "Dostupné", "Rezervované", "Minuté", "Pripísané spolu", "Cieľ", "Manuálna úprava bodov"].map(h => <th key={h} style={S.th}>{h}</th>)}</tr></thead>
+              <tbody>
+                {accounts.map(a => (
+                  <React.Fragment key={a.user_id}>
+                    <tr>
+                      <td style={S.td}><strong>{a.company_name}</strong></td>
+                      <td style={S.td}>
+                        <label style={{ display: "flex", gap: 6, alignItems: "center", cursor: "pointer" }}>
+                          <input type="checkbox" checked={!!a.enabled} disabled={busy} onChange={() => setEnabled(a.user_id, !a.enabled)} /> {a.enabled ? "zapnutý" : "vypnutý"}
+                        </label>
+                      </td>
+                      <td style={{ ...S.td, fontFamily: FONT_MONO }}>{fmtPts(a.points_balance)}</td>
+                      <td style={{ ...S.td, fontFamily: FONT_MONO }}>{fmtPts(a.points_reserved)}</td>
+                      <td style={{ ...S.td, fontFamily: FONT_MONO }}>{fmtPts(a.points_spent)}</td>
+                      <td style={{ ...S.td, fontFamily: FONT_MONO }}>{fmtPts(a.lifetime_points_earned)}</td>
+                      <td style={S.td}>{a.goal_name || "—"}</td>
+                      <td style={{ ...S.td, minWidth: 330 }}>
+                        {a.enabled ? (
+                          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                            <input style={{ ...inp, width: 80 }} placeholder="± body" value={(adjust[a.user_id] || {}).points || ""} onChange={e => setAdjust(x => ({ ...x, [a.user_id]: { ...(x[a.user_id] || {}), points: e.target.value } }))} />
+                            <input style={{ ...inp, width: 150 }} placeholder="Dôvod (povinný)" value={(adjust[a.user_id] || {}).reason || ""} onChange={e => setAdjust(x => ({ ...x, [a.user_id]: { ...(x[a.user_id] || {}), reason: e.target.value } }))} />
+                            <button style={{ ...S.actionBtn, background: C.greenPale, color: C.green }} disabled={busy} onClick={() => doAdjust(a.user_id)}>Upraviť</button>
+                            <button style={{ ...S.actionBtn, background: "#F0EFEA", color: C.gray }} onClick={() => loadHistory(a.user_id)}>História</button>
+                          </div>
+                        ) : <span style={{ color: C.gray, fontSize: 12 }}>Najprv zapnite program</span>}
+                      </td>
+                    </tr>
+                    {history[a.user_id] && (
+                      <tr><td colSpan={8} style={{ ...S.td, background: C.grayLight, whiteSpace: "normal" }}>
+                        {history[a.user_id].length === 0 ? "Žiadne transakcie." : history[a.user_id].map(t => (
+                          <div key={t.id} style={{ fontSize: 12, padding: "2px 0" }}>
+                            {loyDate(t.created_at)} · {LOY_TX_LABEL[t.type] || t.type} · <strong style={{ fontFamily: FONT_MONO }}>{t.points > 0 ? "+" : ""}{t.points}</strong> · {t.description || ""}
+                          </div>
+                        ))}
+                      </td></tr>
+                    )}
+                  </React.Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      )}
+
+      {/* DIALÓG: ODMENA (vytvorenie / úprava) */}
+      {form && (
+        <LoyaltyModal title={form.id ? "Upraviť odmenu" : "Nová odmena"} onClose={() => { if (!saving) setForm(null); }} width={680}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12 }}>
+            <div style={{ gridColumn: "1 / -1" }}><label style={S.label}>Názov *</label><input style={inp} value={form.name} onChange={e => setF("name", e.target.value)} /></div>
+            <div style={{ gridColumn: "1 / -1" }}><label style={S.label}>Popis</label><textarea style={{ ...inp, minHeight: 60 }} value={form.description} onChange={e => setF("description", e.target.value)} /></div>
+            <div><label style={S.label}>Kategória</label><select style={inp} value={form.category} onChange={e => setF("category", e.target.value)}>{LOY_CATS.map(c => <option key={c}>{c}</option>)}</select></div>
+            <div><label style={S.label}>Typ odmeny</label><select style={inp} value={form.reward_type} onChange={e => setF("reward_type", e.target.value)}>{Object.entries(LOY_TYPE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
+            <div><label style={S.label}>Potrebné body *</label><input style={inp} inputMode="numeric" value={form.required_points} onChange={e => setF("required_points", e.target.value)} /></div>
+            <div><label style={S.label}>Stav</label><select style={inp} value={form.status} onChange={e => setF("status", e.target.value)}>{Object.entries(LOY_STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
+            <div style={{ gridColumn: "1 / -1" }}><label style={S.label}>Obrázok (URL; ak chýba, zobrazí sa OBIM placeholder)</label><input style={inp} value={form.image_url} onChange={e => setF("image_url", e.target.value)} placeholder="https://..." /></div>
+            <div><label style={S.label}>Poradie</label><input style={inp} inputMode="numeric" value={form.sort_order} onChange={e => setF("sort_order", e.target.value)} /></div>
+            <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 14, marginTop: 22 }}><input type="checkbox" checked={form.featured} onChange={e => setF("featured", e.target.checked)} /> Odporúčaná (featured)</label>
+          </div>
+          <div style={{ margin: "18px 0 8px", fontSize: 12, fontWeight: 700, color: C.red, letterSpacing: "0.5px" }}>INTERNÉ ÚDAJE – zákazník ich nevidí</div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12 }}>
+            <div><label style={S.label}>Interný náklad (€)</label><input style={inp} inputMode="decimal" value={form.internal_cost} onChange={e => setF("internal_cost", e.target.value)} /></div>
+            <div><label style={S.label}>Odhadovaná trhová hodnota (€)</label><input style={inp} inputMode="decimal" value={form.estimated_market_value} onChange={e => setF("estimated_market_value", e.target.value)} /></div>
+            <div><label style={S.label}>Max. príspevok (€) – zážitky</label><input style={inp} inputMode="decimal" value={form.max_contribution} onChange={e => setF("max_contribution", e.target.value)} /></div>
+            <div><label style={S.label}>Spôsob vybavenia</label><select style={inp} value={form.fulfillment_method} onChange={e => setF("fulfillment_method", e.target.value)}><option value="">—</option>{Object.entries(LOY_FULFILL_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
+            <div style={{ gridColumn: "1 / -1" }}><label style={S.label}>Interná poznámka</label><input style={inp} value={form.admin_note} onChange={e => setF("admin_note", e.target.value)} /></div>
+          </div>
+          {formEco && Number(form.required_points) > 0 && (
+            <div style={{ background: C.grayLight, borderRadius: 8, padding: 12, fontSize: 13, marginTop: 12, lineHeight: 1.6 }}>
+              Ekvivalentný kredit: <strong>{formEco.credit.toFixed(2)} €</strong> · odporúčaná obstarávacia cena: {(formEco.credit * 0.6).toFixed(2)}–{(formEco.credit * 0.8).toFixed(2)} €
+              {formEco.cost != null && <> · náklad z obratu: <strong>{formEco.pct.toFixed(2)} %</strong> · rezerva: <strong>{formEco.reserve.toFixed(2)} €</strong> · <span style={{ ...S.badge, ...badgeStyle(formEco.badge) }}>{formEco.badge}</span></>}
+              {formEco.cost != null && formEco.cost > formEco.credit && <div style={{ color: C.red, fontWeight: 600 }}>⚠️ Odmena presahuje interný {(bpp * 100).toFixed(0)} % reward budget (uloženie je aj tak možné).</div>}
+            </div>
+          )}
+          {formError && <div role="alert" style={{ background: C.redLight, color: C.red, padding: "10px 12px", borderRadius: 6, fontSize: 13, marginTop: 12 }}>{formError}</div>}
+          <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
+            <button style={{ ...loyBtn, ...(saving ? loyBtnOff : {}) }} disabled={saving} onClick={saveReward}>{saving ? "Ukladám..." : "Uložiť"}</button>
+            <button style={loyBtnGhost} disabled={saving} onClick={() => setForm(null)}>Zrušiť</button>
+          </div>
+        </LoyaltyModal>
+      )}
+    </div>
+  );
+}
+
 function App() {
   const [view, setView] = useState("shop");
   const [products, setProducts] = useState(initialProducts);
@@ -457,6 +1349,8 @@ function App() {
   const [myOrders, setMyOrders] = useState([]);
   const [myOrdersLoading, setMyOrdersLoading] = useState(false);
   const [showMyOrders, setShowMyOrders] = useState(false);
+  const loyalty = useLoyalty(customerType === "firma" && firmReady ? b2bUserId : null);
+  const loyaltyOn = !!(loyalty.summary && loyalty.summary.enabled);
 
   const [pickupSlot, setPickupSlot] = useState("");
   const [pieceNotes, setPieceNotes] = useState({});
@@ -773,6 +1667,7 @@ function App() {
     setMyOrders([]);
     setShowMyOrders(false);
     setCustomPrices({});
+    setView(v => v === "loyalty" ? "shop" : v);
   };
 
   const fetchMyOrders = async () => {
@@ -944,6 +1839,7 @@ ${objednavky}
             <button style={{ ...S.navBtn, ...(view === "admin" ? S.navBtnActive : {}) }} onClick={() => { setView("admin"); window.scrollTo(0,0); }}>Admin</button>
             {customerType === "firma" && firmReady && b2bUserId && (
               <>
+                {loyaltyOn && <button style={{ ...S.navBtn, ...(view === "loyalty" ? S.navBtnActive : {}) }} onClick={() => { setView("loyalty"); window.scrollTo(0,0); }}>🎁 Odmeny</button>}
                 <button style={S.navBtn} onClick={() => { setShowMyOrders(true); fetchMyOrders(); }}>📋 Moje objednávky</button>
                 <button style={{ ...S.navBtn, color: "#B3261E" }} onClick={handleB2bLogout}>Odhlásiť</button>
               </>
@@ -956,6 +1852,10 @@ ${objednavky}
           </div>
         </div>
       </header>
+
+      {view === "loyalty" && customerType === "firma" && firmReady && b2bUserId && (
+        <LoyaltyPage loyalty={loyalty} userId={b2bUserId} onShop={goShop} showToast={showToast} />
+      )}
 
       {/* SHOP */}
       {/* CUSTOMER TYPE SELECTOR */}
@@ -1230,6 +2130,7 @@ ${objednavky}
             <div style={S.heroSub}>Čerstvo, kvalitne a rýchlo.</div>
             <span style={S.heroNote}>📦 Dodávka na adresu · 🏭 Vyzdvihnutie v sklade · 🌿 Trenčiansky kraj a okolie</span>
           </div>
+          {customerType === "firma" && <LoyaltyWidget loyalty={loyalty} onOpen={() => { setView("loyalty"); window.scrollTo(0,0); }} />}
           {/* SEARCH BAR */}
           <div style={S.searchWrap}>
             <div style={S.searchInner}>
@@ -1346,7 +2247,6 @@ ${objednavky}
       )}
 
       {/* CART */}
-      )}
 
       {view === "cart" && (
         <div style={S.panel}>
@@ -1391,6 +2291,11 @@ ${objednavky}
                     <div style={{fontSize:12,color:"#6b7280"}}>{customerType === "domacnost" ? "vrátane DPH" : "bez DPH"}</div>
                   </div>
                 </div>
+                {customerType === "firma" && loyaltyOn && Math.floor(Math.round(cartTotal * 100) / 100) > 0 && (
+                  <div style={{background:C.greenPale,color:C.green,borderRadius:6,padding:"8px 12px",fontSize:13,margin:"-4px 0 14px"}}>
+                    🎁 Za túto objednávku získate približne <strong>{Math.floor(Math.round(cartTotal * 100) / 100)} bodov</strong> OBIM Odmien (pripíšu sa po vybavení objednávky; pri tovare s premenlivou hmotnosťou podľa skutočnej ceny).
+                  </div>
+                )}
 
                 {/* DELIVERY TYPE */}
                 <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 12 }}>Spôsob prevzatia *</div>
@@ -1546,12 +2451,14 @@ ${objednavky}
               <button style={{ padding: "6px 14px", borderRadius: 6, border: "none", cursor: "pointer", background: C.redLight, color: C.red, fontWeight: 600 }} onClick={handleAdminLogout}>Odhlásiť</button>
             </div>
             <div style={{ display: "flex", gap: 10, marginBottom: 24 }}>
-              {["orders", "products"].map(t => (
+              {["orders", "products", "loyalty"].map(t => (
                 <button key={t} style={{ ...S.navBtn, ...(adminTab === t ? { background: C.green, color: "#fff", borderColor: C.green } : { background: "#fff", color: C.green, border: `2px solid ${C.green}` }) }} onClick={() => setAdminTab(t)}>
-                  {t === "orders" ? "📋 Objednávky" : "🥦 Produkty"}
+                  {t === "orders" ? "📋 Objednávky" : t === "products" ? "🥦 Produkty" : "🎁 Vernostný program"}
                 </button>
               ))}
             </div>
+
+            {adminTab === "loyalty" && <LoyaltyAdmin />}
 
             {adminTab === "orders" && (
               <div style={S.adminSection}>
