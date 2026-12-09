@@ -6,26 +6,32 @@
   <title>Obim s.r.o. - Veľkoobchod ovocia a zeleniny</title>
   <meta name="theme-color" content="#1F4D3A" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
+  <script src="vendor/emailjs-browser-4.4.1.min.js"></script>
   <script>
     (function() {
       emailjs.init({ publicKey: "u4fjDJoDEG2qdsQqE" });
     })();
   </script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="vendor/jspdf-2.5.1.umd.min.js"></script>
+  <script src="vendor/supabase-js-2.119.0.umd.js"></script>
   <script>
+    // Prihlasovacie tokeny držíme len v pamäti (persistSession:false) - nezostávajú v localStorage.
     var supabaseClient = window.supabase.createClient(
       "https://skrenrasgyejcvvgfdwh.supabase.co",
-      "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNrcmVucmFzZ3llamN2dmdmZHdoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ1OTI2MDcsImV4cCI6MjEwMDE2ODYwN30.oIkeWmxk-Di_cyERfIcHu-URf8sCEYlNJ62Rxr8SfF8"
+      "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNrcmVucmFzZ3llamN2dmdmZHdoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ1OTI2MDcsImV4cCI6MjEwMDE2ODYwN30.oIkeWmxk-Di_cyERfIcHu-URf8sCEYlNJ62Rxr8SfF8",
+      { auth: { persistSession: false, autoRefreshToken: true, detectSessionInUrl: false } }
     );
+    // Upratanie starých uložených tokenov z predchádzajúcich verzií (bezpečnostná čistka).
+    try {
+      Object.keys(localStorage).filter(function(k) { return /^sb-.*-auth-token/.test(k); }).forEach(function(k) { localStorage.removeItem(k); });
+    } catch (e) {}
   </script>
 </head>
 <body style="margin:0;padding:0;">
   <div id="root"></div>
-  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
-  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
-  <script src="https://unpkg.com/@babel/standalone@7.23.5/babel.min.js"></script>
+  <script src="vendor/react-18.3.1.production.min.js"></script>
+  <script src="vendor/react-dom-18.3.1.production.min.js"></script>
+  <script src="vendor/babel-standalone-7.23.5.min.js"></script>
   <script type="text/babel" data-presets="react">
 const { useState, useEffect, useRef } = React;
 
@@ -60,11 +66,11 @@ const initialProducts = [
   { id: 6, card: "358.00", name: "Čučoriedky 125g", unit: "ks", price: 1.99, dph: 0.19, category: "Ovocie", img: "https://images.unsplash.com/photo-1498557850523-fd3d118b962e?w=300&q=80", origin: "ES", grade: "1.tr.", available: true },
   { id: 7, card: "77.00", name: "Granátové jablko cal. 10", unit: "ks", price: 1.69, dph: 0.19, category: "Ovocie", img: "https://images.unsplash.com/photo-1541344999736-83eca272f6fc?w=300&q=80", origin: "TR", grade: "1.tr.", available: true },
   { id: 8, card: "30.00", name: "Grep červený Star Ruby", unit: "kg", price: 1.79, dph: 0.19, category: "Ovocie", img: "https://images.unsplash.com/photo-1577234286642-fc512a5f8f11?w=300&q=80", origin: "ZA", grade: "1.tr.", available: true },
-  { id: 9, card: "26.00", name: "Hrozno biele bezjadierkové Autumn Crisp", unit: "kg", price: 2.99, dph: 0.19, category: "Ovocie", img: "https://images.unsplash.com/photo-n8Nwkp3DLpE?w=300&q=80", origin: "IT", grade: "1.tr.", available: true },
+  { id: 9, card: "26.00", name: "Hrozno biele bezjadierkové Autumn Crisp", unit: "kg", price: 2.99, dph: 0.19, category: "Ovocie", img: "images/26.00.jpg", origin: "IT", grade: "1.tr.", available: true },
   { id: 11, card: "130.00", name: "Hrušky Williams", unit: "kg", price: 1.99, dph: 0.05, category: "Ovocie", img: "https://images.unsplash.com/photo-1514756331096-242fdeb70d4a?w=300&q=80", origin: "NL", grade: "1.tr.", available: true },
   { id: 12, card: "303.00", name: "Jablká červené GALA", unit: "kg", price: 0.99, dph: 0.05, category: "Ovocie", img: "https://images.unsplash.com/photo-1567306226416-28f0efdc88ce?w=300&q=80", origin: "PL", grade: "1.tr.", available: true },
   { id: 13, card: "6.00", name: "Jablká Golden Delicious", unit: "kg", price: 1.09, dph: 0.05, category: "Ovocie", img: "https://images.pexels.com/photos/533343/pexels-photo-533343.jpeg?w=300", origin: "IT", grade: "1.tr.", available: true },
-  { id: 17, card: "330.00", name: "Kiwi gold pláto cal. 20", unit: "kg", price: 3.49, dph: 0.19, category: "Ovocie", img: "https://images.unsplash.com/photo-1585059895524-72359e06133a?w=300&q=80", origin: "IT", grade: "1.tr.", available: true },
+  { id: 17, card: "330.00", name: "Kiwi gold pláto cal. 20", unit: "kg", price: 3.49, dph: 0.19, category: "Ovocie", img: "images/330.00.jpg", origin: "IT", grade: "1.tr.", available: true },
   { id: 18, card: "249.00", name: "Maliny 125g", unit: "ks", price: 2.99, dph: 0.19, category: "Ovocie", img: "https://images.unsplash.com/photo-1577069861033-55d04cec4ef5?w=300&q=80", origin: "ES", grade: "1.tr.", available: true },
   { id: 19, card: "131.00", name: "Mandarínky Nadorcott", unit: "kg", price: 2.19, dph: 0.19, category: "Ovocie", img: "https://images.pexels.com/photos/7585959/pexels-photo-7585959.jpeg?w=300", origin: "PE", grade: "1.tr.", available: true },
   { id: 20, card: "22.00", name: "Mango RTE cal. 7", unit: "ks", price: 0.99, dph: 0.19, category: "Ovocie", img: "https://images.pexels.com/photos/5875695/pexels-photo-5875695.jpeg?w=300", origin: "BR", grade: "1.tr.", available: true },
@@ -427,6 +433,25 @@ const S = {
 };
 
 // =====================================================================
+// BEZPEČNOSŤ - pomocné funkcie (ošetrenie vstupov a výstupov)
+// =====================================================================
+const CTRL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g;
+// Odstráni riadiace/neviditeľné znaky a obmedzí dĺžku (nestringy vráti nezmenené).
+const cleanText = (v, max = 200, trim = false) => {
+  if (typeof v !== "string") return v;
+  let t = v.replace(CTRL_CHARS, "").slice(0, max);
+  return trim ? t.trim() : t;
+};
+// Ošetrenie textu vkladaného do HTML (e-mail pre admina) - zákazník nesmie vložiť vlastné HTML.
+const escHtml = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+const safeNum = (v, min = 0, max = 1e6, fallback = 0) => { const n = Number(v); return Number.isFinite(n) ? Math.min(Math.max(n, min), max) : fallback; };
+const MAX_QTY = 5000;
+// Do konzoly nikdy nedávame celé objekty (môžu obsahovať osobné údaje) - iba stručnú správu.
+const logErr = (ctx, e) => { try { console.error(ctx, (e && e.message) ? String(e.message).slice(0, 200) : ""); } catch (_) {} };
+const ORDER_MAX = { name: 100, phone: 25, email: 120, address: 160, city: 80, zip: 12, note: 500 };
+const FIRM_MAX = { nazov: 120, mesto: 80, ico: 20, dic: 20, adresa: 160, psc: 12, kontakt: 100, email: 120, telefon: 25 };
+
+// =====================================================================
 // OBIM ODMENY - vernostný program (zákaznícka stránka, widget, admin)
 // Dáta a pravidlá bežia v Supabase (odmeny_setup.sql). Ak migrácia nie je
 // spustená, program sa jednoducho nezobrazí a e-shop funguje ako doteraz.
@@ -438,7 +463,8 @@ const LOY_REDEMPTION_LABEL = { pending: "Čaká na potvrdenie", approved: "Schv�
 const LOY_TX_LABEL = { earn: "Objednávka", reversal: "Storno objednávky", adjustment: "Manuálna úprava", reserve: "Odmena", release: "Vrátenie bodov", redeem: "Odmena", bonus: "Bonus" };
 const LOY_TX_STATUS = { earn: "Pripísané", reversal: "Stornované", adjustment: "Pripísané", reserve: "Rezervované", release: "Vrátené", redeem: "Schválené", bonus: "Pripísané" };
 const fmtPts = (n) => Number(n || 0).toLocaleString("sk-SK");
-const loyErr = (e) => (e && e.message) ? e.message : "Niečo sa pokazilo. Skúste to znova.";
+// Zákazníkovi ukazujeme len naše vlastné hlásenia z databázových funkcií (kód P0001), nie technické chyby.
+const loyErr = (e) => (e && e.code === "P0001" && e.message) ? e.message : "Niečo sa pokazilo. Skúste to znova.";
 const loyDate = (d) => new Date(d).toLocaleDateString("sk-SK");
 
 const loyCard = { background: "#fff", border: "1px solid " + C.grayMid, borderRadius: 10, padding: 20 };
@@ -457,12 +483,12 @@ function useLoyalty(userId) {
     setLoading(true); setError("");
     const { data: s, error: sErr } = await supabaseClient.rpc("loyalty_get_summary");
     if (sErr || !s || !s.enabled) {
-      if (sErr) console.error("OBIM Odmeny - súhrn:", sErr);
+      if (sErr) logErr("OBIM Odmeny - súhrn:", sErr);
       setSummary({ enabled: false }); setRewards([]); setLoading(false);
       return;
     }
     const { data: r, error: rErr } = await supabaseClient.from("loyalty_rewards").select(LOY_REWARD_FIELDS).order("sort_order", { ascending: true });
-    if (rErr) { console.error("OBIM Odmeny - katalóg:", rErr); setError("Katalóg odmien sa nepodarilo načítať."); }
+    if (rErr) { logErr("OBIM Odmeny - katalóg:", rErr); setError("Katalóg odmien sa nepodarilo načítať."); }
     setSummary(s); setRewards(r || []); setLoading(false);
   };
   useEffect(() => { load(); }, [userId]);
@@ -661,8 +687,8 @@ function LoyaltyPage({ loyalty, userId, onShop, showToast }) {
       supabaseClient.from("loyalty_transactions").select("id,type,points,status,description,order_id,created_at").eq("user_id", userId).order("created_at", { ascending: false }).limit(txLimit),
       supabaseClient.from("loyalty_redemptions").select("id,reward_name,reward_category,points_cost,status,requested_at").eq("user_id", userId).order("requested_at", { ascending: false }).limit(20),
     ]);
-    if (t.error) console.error("História bodov:", t.error); else setTxs(t.data || []);
-    if (d.error) console.error("História uplatnení:", d.error); else setReds(d.data || []);
+    if (t.error) logErr("História bodov:", t.error); else setTxs(t.data || []);
+    if (d.error) logErr("História uplatnení:", d.error); else setReds(d.data || []);
   };
   useEffect(() => { loadActivity(); }, [txLimit, userId]);
 
@@ -1022,7 +1048,7 @@ function LoyaltyAdmin() {
       supabaseClient.rpc("loyalty_admin_accounts"),
     ]);
     const firstErr = [st, se, rw, co, rd, ac].find(x => x.error);
-    if (firstErr) { console.error("Vernostný program - admin:", firstErr.error); setError("Údaje programu sa nepodarilo načítať: " + loyErr(firstErr.error) + " (Bol v Supabase spustený odmeny_setup.sql?)"); }
+    if (firstErr) { logErr("Vernostný program - admin:", firstErr.error); setError("Údaje programu sa nepodarilo načítať: " + loyErr(firstErr.error) + " (Bol v Supabase spustený odmeny_setup.sql?)"); }
     setStats(st.data || null); setSettings(se.data || null); setRewards(rw.data || []);
     const cm = {}; (co.data || []).forEach(c => { cm[c.reward_id] = c; }); setCosts(cm);
     setReds(rd.data || []); setAccounts(ac.data || []);
@@ -1288,7 +1314,7 @@ function LoyaltyAdmin() {
             <div><label style={S.label}>Typ odmeny</label><select style={inp} value={form.reward_type} onChange={e => setF("reward_type", e.target.value)}>{Object.entries(LOY_TYPE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
             <div><label style={S.label}>Potrebné body *</label><input style={inp} inputMode="numeric" value={form.required_points} onChange={e => setF("required_points", e.target.value)} /></div>
             <div><label style={S.label}>Stav</label><select style={inp} value={form.status} onChange={e => setF("status", e.target.value)}>{Object.entries(LOY_STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
-            <div style={{ gridColumn: "1 / -1" }}><label style={S.label}>Obrázok (URL; ak chýba, zobrazí sa OBIM placeholder)</label><input style={inp} value={form.image_url} onChange={e => setF("image_url", e.target.value)} placeholder="https://..." /></div>
+            <div style={{ gridColumn: "1 / -1" }}><label style={S.label}>Obrázok (images/nazov.jpg alebo odkaz z Unsplash/Pexels; ak chýba, zobrazí sa placeholder)</label><input style={inp} value={form.image_url} onChange={e => setF("image_url", e.target.value)} placeholder="https://..." /></div>
             <div><label style={S.label}>Poradie</label><input style={inp} inputMode="numeric" value={form.sort_order} onChange={e => setF("sort_order", e.target.value)} /></div>
             <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 14, marginTop: 22 }}><input type="checkbox" checked={form.featured} onChange={e => setF("featured", e.target.checked)} /> Odporúčaná (featured)</label>
           </div>
@@ -1341,6 +1367,7 @@ function App() {
   const [b2bPass, setB2bPass] = useState("");
   const [b2bError, setB2bError] = useState("");
   const [regDone, setRegDone] = useState(false);
+  const [regError, setRegError] = useState("");
   const [firmReady, setFirmReady] = useState(false);
   const [b2bLoginEmail, setB2bLoginEmail] = useState("");
   const [b2bUserId, setB2bUserId] = useState(null);
@@ -1375,21 +1402,21 @@ function App() {
   const addToCart = (product) => {
     let qty = parseFloat(String(quantities[product.id]).replace(',', '.')) || 1;
     if (product.unit === "ks") qty = Math.max(1, Math.floor(qty));
-    qty = Math.round(qty * 100) / 100;
-    const pieceNote = pieceNotes[product.id] || "";
+    qty = Math.round(Math.min(Math.max(qty, 0.01), MAX_QTY) * 100) / 100;
+    const pieceNote = cleanText(pieceNotes[product.id] || "", 80);
     setCart(c => {
       const ex = c.find(i => i.id === product.id);
-      if (ex) return c.map(i => i.id === product.id ? { ...i, qty: i.qty + qty, pieceNote: pieceNote || i.pieceNote } : i);
+      if (ex) return c.map(i => i.id === product.id ? { ...i, qty: Math.min(i.qty + qty, MAX_QTY), pieceNote: pieceNote || i.pieceNote } : i);
       return [...c, { ...product, qty, pieceNote }];
     });
     showToast(`✅ ${product.name} pridané do košíka`);
   };
   const updateCartQty = (id, qty) => {
     if (qty <= 0) setCart(c => c.filter(i => i.id !== id));
-    else setCart(c => c.map(i => i.id === id ? { ...i, qty } : i));
+    else setCart(c => c.map(i => i.id === id ? { ...i, qty: Math.min(qty, MAX_QTY) } : i));
   };
 
-  const setField = (field, val) => setOrderForm(f => ({ ...f, [field]: val }));
+  const setField = (field, val) => setOrderForm(f => ({ ...f, [field]: cleanText(val, ORDER_MAX[field] || 200) }));
 
   const validateEmail = (email) => {
     if (!email) return true; // email je nepovinný
@@ -1416,9 +1443,9 @@ function App() {
     // Zostavenie zoznamu tovaru pre email - HTML riadky tabuľky
     const itemsText = cart.map(i => {
       const objednane = i.pieceNote
-        ? `${i.qty} ${i.unit}<br><span style="color:#c00;font-weight:bold;font-size:14px;">CHCE: ${i.pieceNote}</span>`
-        : `${i.qty} ${i.unit}`;
-      return `<tr style="border-bottom:1px solid #ccc;"><td style="padding:12px 6px;font-weight:bold;">${i.name}</td><td style="padding:12px 6px;text-align:center;">${objednane}</td><td style="padding:12px 6px;border-left:1px solid #ccc;">&nbsp;</td></tr>`;
+        ? `${escHtml(i.qty)} ${escHtml(i.unit)}<br><span style="color:#c00;font-weight:bold;font-size:14px;">CHCE: ${escHtml(i.pieceNote)}</span>`
+        : `${escHtml(i.qty)} ${escHtml(i.unit)}`;
+      return `<tr style="border-bottom:1px solid #ccc;"><td style="padding:12px 6px;font-weight:bold;">${escHtml(i.name)}</td><td style="padding:12px 6px;text-align:center;">${objednane}</td><td style="padding:12px 6px;border-left:1px solid #ccc;">&nbsp;</td></tr>`;
     }).join("");
 
     // Zostavenie adresy / termínu
@@ -1459,8 +1486,8 @@ function App() {
       note: orderForm.note || "—",
       order_pdf: orderPdf,
     }).then(
-      () => { console.log("Email odoslaný"); },
-      (err) => { console.error("Email zlyhal:", err); }
+      () => {},
+      (err) => { logErr("Email zlyhal:", err); }
     );
 
     // Uloženie objednávky do databázy (Supabase)
@@ -1481,7 +1508,7 @@ function App() {
       payment: paymentLabel,
       user_id: b2bUserId || null,
     }).then(({ error }) => {
-      if (error) console.error("Chyba pri ukladaní objednávky do databázy:", error);
+      if (error) logErr("Chyba pri ukladaní objednávky do databázy:", error);
     });
 
     setCart([]);
@@ -1518,7 +1545,7 @@ function App() {
         userId: row.user_id || null,
       })));
     } else if (error) {
-      console.error("Chyba pri načítaní objednávok:", error);
+      logErr("Chyba pri načítaní objednávok:", error);
     }
     setOrdersLoading(false);
   };
@@ -1530,12 +1557,32 @@ function App() {
   const updateOrderStatus = async (id, newStatus) => {
     setOrders(os => os.map(x => x.id === id ? { ...x, status: newStatus } : x));
     const { error } = await supabaseClient.from("orders").update({ status: newStatus }).eq("id", id);
-    if (error) console.error("Chyba pri zmene stavu objednávky:", error);
+    if (error) logErr("Chyba pri zmene stavu objednávky:", error);
+  };
+
+  // Jednoduchá ochrana proti hádaniu hesiel: po 5 neúspešných pokusoch 60 sekúnd pauza.
+  // (Skutočný limit robí Supabase na serveri, toto je doplnková vrstva.)
+  const loginGuard = useRef({ fails: 0, until: 0 });
+  const loginWait = () => Math.max(0, Math.ceil((loginGuard.current.until - Date.now()) / 1000));
+  const loginFailed = () => {
+    loginGuard.current.fails += 1;
+    if (loginGuard.current.fails >= 5) { loginGuard.current.fails = 0; loginGuard.current.until = Date.now() + 60000; }
   };
 
   const handleAdminLogin = async () => {
-    const { error } = await supabaseClient.auth.signInWithPassword({ email: adminEmail, password: adminPass });
-    if (error) { setAdminError("Nesprávny email alebo heslo"); return; }
+    const wait = loginWait();
+    if (wait > 0) { setAdminError(`Príliš veľa pokusov. Skúste to znova o ${wait} s.`); return; }
+    const { error } = await supabaseClient.auth.signInWithPassword({ email: cleanText(adminEmail, 120, true), password: adminPass });
+    if (error) { loginFailed(); setAdminError("Nesprávny email alebo heslo"); return; }
+    // Kontrola roly na serveri: iba účet v tabuľke admins smie do administrácie.
+    const { data: isAdm, error: admErr } = await supabaseClient.rpc("is_admin");
+    if (admErr || isAdm !== true) {
+      await supabaseClient.auth.signOut();
+      loginFailed();
+      setAdminError("Nesprávny email alebo heslo");
+      return;
+    }
+    loginGuard.current.fails = 0;
     setAdminError("");
     setAdminLoggedIn(true);
   };
@@ -1614,14 +1661,18 @@ function App() {
   };
 
   const handleB2bLogin = async () => {
+    const wait = loginWait();
+    if (wait > 0) { setB2bError(`Príliš veľa pokusov. Skúste to znova o ${wait} s.`); return; }
     setB2bLoading(true);
     setB2bError("");
-    const { data, error } = await supabaseClient.auth.signInWithPassword({ email: b2bLoginEmail, password: b2bPass });
+    const { data, error } = await supabaseClient.auth.signInWithPassword({ email: cleanText(b2bLoginEmail, 120, true), password: b2bPass });
     if (error) {
+      loginFailed();
       setB2bError("Nesprávny email alebo heslo. Kontaktujte Obim s.r.o.");
       setB2bLoading(false);
       return;
     }
+    loginGuard.current.fails = 0;
     const uid = data.user.id;
     const { data: profile, error: profileErr } = await supabaseClient
       .from("b2b_profiles")
@@ -1691,16 +1742,18 @@ function App() {
     window.scrollTo(0, 0);
   };
 
-  const escXml = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const escXml = (s) => String(s ?? "").replace(CTRL_CHARS, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
   const generateMrpXml = (ordersToExport) => {
     const objednavky = ordersToExport.map(o => {
       const datum = (o.createdAtRaw || new Date().toISOString()).slice(0, 10);
 
       const polozky = (o.items || []).map(it => {
-        const sazba = Math.round((it.dph || 0) * 100);
+        const sazba = Math.round(safeNum(it.dph, 0, 1) * 100);
         const text = it.pieceNote ? `${it.name} (${it.pieceNote})` : it.name;
-        return `      <polozka cisloKarty="${escXml(it.card || "")}" text="${escXml(text)}" cenaMJ="${it.price}" pocetMJ="${it.qty}" sazbaDPH="${sazba}"/>`;
+        const cenaMJ = safeNum(it.price, 0, 100000);
+        const pocetMJ = safeNum(it.qty, 0, MAX_QTY);
+        return `      <polozka cisloKarty="${escXml(it.card || "")}" text="${escXml(text)}" cenaMJ="${cenaMJ}" pocetMJ="${pocetMJ}" sazbaDPH="${sazba}"/>`;
       }).join("\n");
 
       const isFirma = (o.customerType && o.customerType.toLowerCase().includes("firma")) || o.ico;
@@ -1716,7 +1769,7 @@ function App() {
 
       const poznamkaText = [o.deliverySlotText, o.note].filter(Boolean).join(" | ");
 
-      return `    <objednavka puvodniCislo="${escXml(String(o.id).slice(0, 8))}" datum="${datum}" cenySDPH="False">
+      return `    <objednavka puvodniCislo="${escXml(String(o.id).slice(0, 8))}" datum="${escXml(datum)}" cenySDPH="False">
       <mena kod="EUR" mnozstvi="1" kurz="1"/>
       <adresa id="${escXml(stableId)}" ulice="${escXml(o.address || "")}" mesto="" psc="" kodStatu="SK" fyzickaOsoba="${isFirma ? "False" : "True"}">
         <firma nazev="${escXml(o.companyName || "")}" ico="${escXml(o.ico || "")}" dic="${escXml(o.dic || "")}"/>
@@ -1763,7 +1816,7 @@ ${objednavky}
   const markExportedInDb = async (ids) => {
     const { error } = await supabaseClient.from("orders").update({ exported_to_mrp: true }).in("id", ids);
     if (error) {
-      console.error("Chyba pri označovaní objednávok ako exportovaných:", error);
+      logErr("Chyba pri označovaní objednávok ako exportovaných:", error);
     } else {
       setOrders(os => os.map(o => ids.includes(o.id) ? { ...o, exportedToMrp: true } : o));
     }
@@ -2035,60 +2088,60 @@ ${objednavky}
                     <label style={{fontSize:13,fontWeight:600,color:"#6b7280",marginBottom:4,display:"block"}}>Názov firmy / prevádzky *</label>
                     <input style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid #e5e7eb",fontSize:15,outline:"none",boxSizing:"border-box"}}
                       placeholder="napr. Reštaurácia U Jána s.r.o."
-                      value={firmData.nazov} onChange={e => setFirmData(f => ({...f, nazov: e.target.value}))} />
+                      value={firmData.nazov} onChange={e => setFirmData(f => ({...f, nazov: cleanText(e.target.value, FIRM_MAX.nazov)}))} />
                   </div>
                   <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
                     <div>
                       <label style={{fontSize:13,fontWeight:600,color:"#6b7280",marginBottom:4,display:"block"}}>IČO *</label>
                       <input style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid #e5e7eb",fontSize:15,outline:"none",boxSizing:"border-box"}}
                         placeholder="12345678"
-                        value={firmData.ico} onChange={e => setFirmData(f => ({...f, ico: e.target.value}))} />
+                        value={firmData.ico} onChange={e => setFirmData(f => ({...f, ico: cleanText(e.target.value, FIRM_MAX.ico)}))} />
                     </div>
                     <div>
                       <label style={{fontSize:13,fontWeight:600,color:"#6b7280",marginBottom:4,display:"block"}}>DIČ</label>
                       <input style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid #e5e7eb",fontSize:15,outline:"none",boxSizing:"border-box"}}
                         placeholder="SK2012345678"
-                        value={firmData.dic} onChange={e => setFirmData(f => ({...f, dic: e.target.value}))} />
+                        value={firmData.dic} onChange={e => setFirmData(f => ({...f, dic: cleanText(e.target.value, FIRM_MAX.dic)}))} />
                     </div>
                   </div>
                   <div>
                     <label style={{fontSize:13,fontWeight:600,color:"#6b7280",marginBottom:4,display:"block"}}>Fakturačná adresa *</label>
                     <input style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid #e5e7eb",fontSize:15,outline:"none",boxSizing:"border-box"}}
                       placeholder="Ulica a číslo"
-                      value={firmData.adresa} onChange={e => setFirmData(f => ({...f, adresa: e.target.value}))} />
+                      value={firmData.adresa} onChange={e => setFirmData(f => ({...f, adresa: cleanText(e.target.value, FIRM_MAX.adresa)}))} />
                   </div>
                   <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
                     <div>
                       <label style={{fontSize:13,fontWeight:600,color:"#6b7280",marginBottom:4,display:"block"}}>Mesto *</label>
                       <input style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid #e5e7eb",fontSize:15,outline:"none",boxSizing:"border-box"}}
                         placeholder="Trenčín"
-                        value={firmData.mesto} onChange={e => setFirmData(f => ({...f, mesto: e.target.value}))} />
+                        value={firmData.mesto} onChange={e => setFirmData(f => ({...f, mesto: cleanText(e.target.value, FIRM_MAX.mesto)}))} />
                     </div>
                     <div>
                       <label style={{fontSize:13,fontWeight:600,color:"#6b7280",marginBottom:4,display:"block"}}>PSČ *</label>
                       <input style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid #e5e7eb",fontSize:15,outline:"none",boxSizing:"border-box"}}
                         placeholder="911 01"
-                        value={firmData.psc} onChange={e => setFirmData(f => ({...f, psc: e.target.value}))} />
+                        value={firmData.psc} onChange={e => setFirmData(f => ({...f, psc: cleanText(e.target.value, FIRM_MAX.psc)}))} />
                     </div>
                   </div>
                   <div>
                     <label style={{fontSize:13,fontWeight:600,color:"#6b7280",marginBottom:4,display:"block"}}>Kontaktná osoba *</label>
                     <input style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid #e5e7eb",fontSize:15,outline:"none",boxSizing:"border-box"}}
                       placeholder="Meno a priezvisko"
-                      value={firmData.kontakt} onChange={e => setFirmData(f => ({...f, kontakt: e.target.value}))} />
+                      value={firmData.kontakt} onChange={e => setFirmData(f => ({...f, kontakt: cleanText(e.target.value, FIRM_MAX.kontakt)}))} />
                   </div>
                   <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
                     <div>
                       <label style={{fontSize:13,fontWeight:600,color:"#6b7280",marginBottom:4,display:"block"}}>E-mail *</label>
                       <input style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid #e5e7eb",fontSize:15,outline:"none",boxSizing:"border-box"}}
                         placeholder="email@firma.sk"
-                        value={firmData.email} onChange={e => setFirmData(f => ({...f, email: e.target.value}))} />
+                        value={firmData.email} onChange={e => setFirmData(f => ({...f, email: cleanText(e.target.value, FIRM_MAX.email)}))} />
                     </div>
                     <div>
                       <label style={{fontSize:13,fontWeight:600,color:"#6b7280",marginBottom:4,display:"block"}}>Telefón *</label>
                       <input style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid #e5e7eb",fontSize:15,outline:"none",boxSizing:"border-box"}}
                         placeholder="+421 900 000 000"
-                        value={firmData.telefon} onChange={e => setFirmData(f => ({...f, telefon: e.target.value}))} />
+                        value={firmData.telefon} onChange={e => setFirmData(f => ({...f, telefon: cleanText(e.target.value, FIRM_MAX.telefon)}))} />
                     </div>
                   </div>
                 </div>
@@ -2096,6 +2149,12 @@ ${objednavky}
                   style={{width:"100%",background: (firmData.nazov && firmData.ico && firmData.adresa && firmData.mesto && firmData.kontakt && firmData.email && firmData.telefon) ? "#1F4D3A" : "#ccc",color:"#fff",border:"none",borderRadius:10,padding:"13px 0",fontSize:16,fontWeight:700,cursor:"pointer",marginTop:16}}
                   disabled={!(firmData.nazov && firmData.ico && firmData.adresa && firmData.mesto && firmData.kontakt && firmData.email && firmData.telefon)}
                   onClick={() => {
+                    // Kontrola údajov pred odoslaním
+                    const icoDigits = String(firmData.ico || "").replace(/\s/g, "");
+                    if (!/^[0-9]{6,10}$/.test(icoDigits)) { setRegError("IČO má obsahovať 6 až 10 číslic."); return; }
+                    if (!validateEmail(firmData.email) || !firmData.email) { setRegError("Zadajte platný e-mail (napr. jan@firma.sk)."); return; }
+                    if (!validatePhone(firmData.telefon || "")) { setRegError("Zadajte platné telefónne číslo (napr. +421 900 000 000)."); return; }
+                    setRegError("");
                     // Odoslanie registrácie na email - samostatná šablóna pre registrácie
                     const regPdf = buildRegistrationPdf(firmData);
                     emailjs.send("service_1ru9fi8", "template_2lve18l", {
@@ -2107,12 +2166,13 @@ ${objednavky}
                       email: firmData.email,
                       phone: firmData.telefon,
                       registration_pdf: regPdf,
-                    }).then(() => {}, (err) => console.error(err));
+                    }).then(() => {}, (err) => logErr("Registrácia - e-mail zlyhal:", err));
                     setRegDone(true);
                     window.scrollTo(0,0);
                   }}>
                   Odoslať registráciu →
                 </button>
+                {regError && <div role="alert" style={{background:"#FDECEA",color:"#B3261E",padding:"8px 12px",borderRadius:6,fontSize:13,marginTop:8}}>{regError}</div>}
                 <div style={{fontSize:12,color:"#6b7280",textAlign:"center",marginTop:8}}>Vaše údaje použijeme len pre fakturáciu</div>
                 <button onClick={() => setFirmType(null)} style={{width:"100%",background:"none",border:"none",color:"#6b7280",fontSize:13,cursor:"pointer",marginTop:6,padding:"6px 0"}}>← Späť</button>
               </div>
@@ -2213,7 +2273,7 @@ ${objednavky}
                                 <input
                                   type="text"
                                   value={pieceNotes[p.id] || ""}
-                                  onChange={e => setPieceNotes(q => ({...q, [p.id]: e.target.value}))}
+                                  onChange={e => setPieceNotes(q => ({...q, [p.id]: cleanText(e.target.value, 80)}))}
                                   placeholder="alebo počet ks (napr. 10 ks)"
                                   style={{width:"100%",padding:"6px 10px",borderRadius:8,border:"1px dashed #ccc",fontSize:12,outline:"none",boxSizing:"border-box",color:C.gray,background:"#fafafa"}}
                                 />
